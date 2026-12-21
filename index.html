@@ -20,8 +20,6 @@
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <!-- Telegram Mini App SDK -->
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <!-- HanziWriter for interactive stroke-order practice (with Canvas fallback if offline) -->
   <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5.0/dist/hanzi-writer.min.js" defer></script>
 
@@ -40,8 +38,6 @@
       --jade-soft: #ECF8F2;
       --amber: #C97A00;
       --amber-soft: #FFF7E6;
-      --tg-top-inset: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
-      --tg-bottom-inset: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -51,13 +47,9 @@
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background-color: var(--bg-page);
       color: var(--ink);
-      min-height: var(--tg-viewport-stable-height, 100vh);
+      min-height: 100vh;
       overflow-x: hidden;
-      padding-bottom: calc(80px + var(--tg-bottom-inset));
-    }
-
-    header.app-top-header {
-      padding-top: var(--tg-top-inset);
+      padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
     }
 
     @media (min-width: 768px) {
@@ -170,7 +162,7 @@
 <body class="antialiased">
 
   <!-- Top Header -->
-  <header class="app-top-header sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#E8E2D9]">
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#E8E2D9]">
     <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-9 h-9 rounded-xl bg-[#C83E2B] text-white flex items-center justify-center font-bold text-lg hanzi-font shrink-0 shadow-sm">
@@ -457,10 +449,10 @@
     <section id="tab-settings" class="tab-panel space-y-4">
       <div>
         <h2 class="text-lg font-bold text-[#1F2328]">Sao lưu &amp; Cài đặt</h2>
-        <p class="text-xs text-[#646B73]">Đồng bộ bảo mật giữa Telegram Mini App và Google Sheets cá nhân</p>
+        <p class="text-xs text-[#646B73]">Đồng bộ bảo mật giữa PWA (Chrome/Safari) và Google Sheets cá nhân</p>
       </div>
 
-      <!-- Telegram & Google Sheets Sync -->
+      <!-- Google Sheets Sync -->
       <div class="bg-white rounded-2xl border border-[#E8E2D9] p-4 sm:p-5 shadow-sm space-y-3.5">
         <div class="flex items-start justify-between gap-2">
           <div>
@@ -470,26 +462,22 @@
           <span id="sync-status-pill" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] shrink-0">Chưa kết nối</span>
         </div>
 
-        <!-- Telegram Account & User ID helper -->
-        <div class="rounded-xl bg-[#FAF8F5] border border-[#EFEAE2] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div class="min-w-0">
-            <div class="text-[#646B73]">Tài khoản Telegram đang mở:</div>
-            <div class="font-semibold text-[#1F2328] truncate">
-              <span id="tg-user-display">—</span>
-              <span class="text-[#646B73] font-normal"> · ID: </span>
-              <code id="tg-user-id" class="px-1.5 py-0.5 rounded bg-white border border-[#E5DFD6] text-[#C83E2B] font-mono">—</code>
+        <div class="space-y-3">
+          <div class="space-y-1.5">
+            <label for="gas-url-input" class="block text-xs font-semibold text-[#1F2328]">Apps Script Web App URL</label>
+            <input id="gas-url-input" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full rounded-xl border border-[#DDD6CB] bg-[#FAF8F5] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C83E2B]/30" />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="gas-token-input" class="block text-xs font-semibold text-[#1F2328]">Mã bảo mật (APP_TOKEN)</label>
+            <div class="relative">
+              <input id="gas-token-input" type="password" placeholder="Nhập mật khẩu khớp APP_TOKEN trong Apps Script..." autocomplete="off" class="w-full rounded-xl border border-[#DDD6CB] bg-[#FAF8F5] pl-3 pr-16 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C83E2B]/30" />
+              <button type="button" id="btn-toggle-gas-token" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-medium text-[#646B73] hover:text-[#1F2328]">Hiện</button>
             </div>
           </div>
-          <button type="button" id="btn-copy-tg-id" class="px-3 py-1.5 rounded-lg bg-white hover:bg-[#F2ECE3] border border-[#DDD6CB] text-[#1F2328] text-xs font-semibold transition shrink-0">
-            Sao chép ID
-          </button>
-        </div>
 
-        <div class="space-y-1.5">
-          <label for="gas-url-input" class="block text-xs font-semibold text-[#1F2328]">Apps Script Web App URL</label>
-          <input id="gas-url-input" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full rounded-xl border border-[#DDD6CB] bg-[#FAF8F5] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C83E2B]/30" />
           <p class="text-[11px] text-[#646B73] leading-relaxed">
-            URL không được lưu trên GitHub public. Khi bạn lưu tại đây, app sẽ tự lưu lên <strong>Telegram CloudStorage</strong> để đồng bộ sang mọi thiết bị của bạn.
+            Bảo mật: URL và <code>APP_TOKEN</code> chỉ lưu cục bộ trên trình duyệt của thiết bị này (<code>localStorage</code>), không đưa lên GitHub public và không xuất kèm file backup JSON.
           </p>
         </div>
 
@@ -501,8 +489,8 @@
         </div>
 
         <div id="sync-detail-box" class="rounded-xl bg-[#FAF8F5] border border-[#EFEAE2] px-3 py-2.5 text-[11px] text-[#646B73] space-y-1">
-          <div>Trạng thái: <span id="sync-detail-status" class="font-semibold text-[#1F2328]">Chưa gắn Web App URL</span></div>
-          <div>Lần đồng bộ gần nhất: <span id="sync-last-time" class="font-medium text-[#1F2328]">Chưa có</span> · <span id="sync-cloud-status">CloudStorage: Chờ kiểm tra</span></div>
+          <div>Trạng thái: <span id="sync-detail-status" class="font-semibold text-[#1F2328]">Chưa nhập Web App URL / APP_TOKEN</span></div>
+          <div>Lần đồng bộ gần nhất: <span id="sync-last-time" class="font-medium text-[#1F2328]">Chưa có</span></div>
           <div>Dữ liệu trên máy: <span id="sync-record-counts" class="font-medium text-[#1F2328]">0 từ · 0 ngày · 0 nhật ký</span></div>
         </div>
       </div>
@@ -537,7 +525,7 @@
           <button type="button" id="btn-check-ai-status" class="px-3.5 py-2 rounded-xl border border-[#DDD6CB] hover:bg-[#FAF8F5] text-xs sm:text-sm font-medium text-[#646B73] transition">Kiểm tra lại kết nối</button>
         </div>
         <p class="text-[11px] text-[#646B73] leading-relaxed">
-          Bảo mật: Bạn chỉ cần dán <code>GEMINI_API_KEY</code> hoặc <code>DEEPSEEK_API_KEY</code> vào <strong>Project Settings → Script Properties</strong> trong Google Apps Script. Mini App sẽ gọi AI thông qua Apps Script mà không bao giờ lộ key ra trình duyệt.
+          Bảo mật: Bạn chỉ cần dán <code>GEMINI_API_KEY</code> hoặc <code>DEEPSEEK_API_KEY</code> vào <strong>Project Settings → Script Properties</strong> trong Google Apps Script. App sẽ gọi AI thông qua Apps Script mà không bao giờ lộ key ra trình duyệt.
         </p>
       </div>
 
@@ -545,7 +533,7 @@
       <div class="bg-white rounded-2xl border border-[#E8E2D9] p-4 sm:p-5 shadow-sm space-y-3.5">
         <div>
           <h3 class="text-base font-bold text-[#1F2328]">Sao lưu &amp; Khôi phục (.JSON / .CSV)</h3>
-          <p class="text-xs text-[#646B73]">Hỗ trợ thêm Sao chép / Dán JSON phòng khi Telegram WebView hạn chế tải/chọn file</p>
+          <p class="text-xs text-[#646B73]">Xuất, nhập hoặc sao chép/dán nhanh bản sao lưu dữ liệu học tập</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <button type="button" id="btn-export-json" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B875B] hover:bg-[#156E49] text-white text-sm font-semibold transition shadow-sm">
@@ -583,14 +571,33 @@
         </div>
       </div>
 
-      <!-- Telegram Mini App Security Summary -->
-      <div class="bg-white rounded-2xl border border-[#E8E2D9] p-4 sm:p-5 shadow-sm space-y-2.5">
-        <h3 class="text-base font-bold text-[#1F2328]">Cơ chế bảo mật Telegram Mini App</h3>
-        <ul class="text-xs text-[#3F464E] list-disc list-inside space-y-1.5 leading-relaxed">
-          <li>Chỉ mở được bên trong Telegram; truy cập bằng trình duyệt ngoài sẽ bị khóa.</li>
-          <li>Mọi yêu cầu đọc/ghi/AI gửi lên Google Apps Script đều phải có chữ ký <strong>HMAC-SHA256</strong> hợp lệ từ Telegram (<code>initData</code>), còn hạn <code>auth_date</code> và khớp đúng <strong>Telegram User ID</strong> của bạn.</li>
-          <li>Bạn có thể mở thẳng file Google Sheet để thêm hoặc sửa từ vựng (chỉ cần điền <code>hanzi</code>, <code>pinyin</code>, <code>meaning</code> — app tự cấp mã <code>id</code> khi đồng bộ).</li>
-        </ul>
+      <!-- PWA Home Screen Guide -->
+      <div class="bg-white rounded-2xl border border-[#E8E2D9] p-4 sm:p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-[#1F2328]">Cài App ra màn hình chính điện thoại (PWA)</h3>
+            <p class="text-xs text-[#646B73]">Mở toàn màn hình, hỗ trợ đầy đủ đọc phát âm (TTS) &amp; micro nhận diện giọng nói</p>
+          </div>
+          <button type="button" id="btn-pwa-install" class="hidden px-3.5 py-2 rounded-xl bg-[#C83E2B] text-white text-xs font-semibold">Cài ngay</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#3F464E]">
+          <div class="rounded-xl bg-[#FAF8F5] p-3.5 border border-[#EFEAE2] space-y-1.5">
+            <div class="font-bold text-[#1F2328]">iPhone / iPad (Safari)</div>
+            <ol class="list-decimal list-inside space-y-1">
+              <li>Mở đường link GitHub Pages bằng trình duyệt <strong>Safari</strong>.</li>
+              <li>Chạm biểu tượng <strong>Chia sẻ</strong> (ô vuông có mũi tên lên) ở thanh dưới.</li>
+              <li>Chọn <strong>Thêm vào MH chính</strong> (Add to Home Screen) → nhấn <strong>Thêm</strong>.</li>
+            </ol>
+          </div>
+          <div class="rounded-xl bg-[#FAF8F5] p-3.5 border border-[#EFEAE2] space-y-1.5">
+            <div class="font-bold text-[#1F2328]">Android (Chrome)</div>
+            <ol class="list-decimal list-inside space-y-1">
+              <li>Mở đường link GitHub Pages bằng trình duyệt <strong>Chrome</strong>.</li>
+              <li>Chạm biểu tượng <strong>3 chấm dọc (⋮)</strong> ở góc trên bên phải.</li>
+              <li>Chọn <strong>Thêm vào màn hình chính</strong> hoặc <strong>Cài đặt ứng dụng</strong>.</li>
+            </ol>
+          </div>
+        </div>
       </div>
     </section>
   </main>
@@ -844,46 +851,6 @@
     </div>
   </div>
 
-  <!-- ==================== TELEGRAM-ONLY LOCK SCREEN ==================== -->
-  <div id="tg-lock-screen" class="hidden fixed inset-0 z-[100] bg-[#FAF8F5] flex items-center justify-center p-5 overflow-y-auto">
-    <div class="w-full max-w-md bg-white rounded-3xl border border-[#E8E2D9] shadow-lg p-6 sm:p-7 text-center space-y-5">
-      <div class="w-16 h-16 mx-auto rounded-2xl bg-[#C83E2B] text-white flex items-center justify-center font-bold text-3xl hanzi-font shadow-md">
-        汉
-      </div>
-      <div class="space-y-2">
-        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FDF1EF] border border-[#F5D6D1] text-[#C83E2B] text-[11px] font-bold uppercase tracking-wide">
-          🔒 Khu vực bảo mật
-        </span>
-        <h2 class="text-xl font-bold text-[#1F2328]">Chỉ mở trong Telegram Mini App</h2>
-        <p class="text-sm text-[#646B73] leading-relaxed">
-          Để bảo vệ dữ liệu học tập cá nhân, ứng dụng <strong>Sổ Tay Hán Ngữ</strong> chỉ hoạt động khi được mở từ bot của bạn bên trong ứng dụng <strong>Telegram</strong>.
-        </p>
-      </div>
-
-      <!-- Legacy browser localStorage recovery (shown only if local data exists) -->
-      <div id="tg-legacy-backup-box" class="hidden rounded-2xl bg-[#FFF7E6] border border-[#F6DFB0] p-4 text-left space-y-3">
-        <div class="space-y-1">
-          <div class="text-xs font-bold text-[#B45309]">Tìm thấy dữ liệu cũ trên trình duyệt này</div>
-          <p class="text-xs text-[#78350F] leading-relaxed">
-            Máy này đang còn <strong id="tg-legacy-count">0 từ vựng</strong> lưu từ phiên bản web cũ. Hãy xuất hoặc sao chép bản sao lưu JSON để mang sang Telegram Mini App.
-          </p>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" id="btn-legacy-download-json" class="flex-1 px-3.5 py-2 rounded-xl bg-[#1B875B] hover:bg-[#156E49] text-white text-xs font-semibold transition">
-            Tải file .JSON cũ
-          </button>
-          <button type="button" id="btn-legacy-copy-json" class="flex-1 px-3.5 py-2 rounded-xl bg-white hover:bg-[#FAF8F5] border border-[#E5C992] text-[#78350F] text-xs font-semibold transition">
-            Sao chép JSON cũ
-          </button>
-        </div>
-      </div>
-
-      <p class="text-[11px] text-[#8C939C]">
-        Mở Telegram → vào bot Sổ Tay Hán Ngữ → nhấn nút mở Mini App.
-      </p>
-    </div>
-  </div>
-
   <!-- Toast Notification -->
   <div id="toast-container" class="fixed top-16 right-4 left-4 sm:left-auto sm:w-80 z-[110] pointer-events-none flex flex-col gap-2"></div>
 
@@ -917,16 +884,10 @@
       const STORAGE_KEY = 'sotay_hanngu_v2_data';
       const AI_KEY_STORAGE = 'sotay_hanngu_v2_ai';
       const GAS_URL_STORAGE = 'sotay_hanngu_v2_gas_url';
+      const GAS_TOKEN_STORAGE = 'sotay_hanngu_v2_gas_token';
       const SYNC_META_STORAGE = 'sotay_hanngu_v2_sync_meta';
-      const CLOUD_KEY_GAS_URL = 'gas_webapp_url';
-      const CLOUD_KEY_AI_PROVIDER = 'ai_provider';
       const SYNC_DEBOUNCE_MS = 2500;
       const GAS_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
-
-      // Telegram Mini App runtime context
-      const tg = (typeof window !== 'undefined' && window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
-      const isTelegramMiniApp = Boolean(tg && typeof tg.initData === 'string' && tg.initData.length > 0);
-      const tgUser = (isTelegramMiniApp && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : null;
 
       // ============================================================
       // 2. BUILT-IN PINYIN, RADICAL DECOMPOSITION & DICTIONARY (0đ)
@@ -1282,6 +1243,11 @@
       if (gasWebAppUrl && !GAS_URL_RE.test(gasWebAppUrl)) {
         gasWebAppUrl = '';
       }
+      let gasAppToken = String(Storage.get(GAS_TOKEN_STORAGE, '') || '').trim();
+
+      function hasGasConfig() {
+        return Boolean(gasWebAppUrl && GAS_URL_RE.test(gasWebAppUrl) && gasAppToken);
+      }
 
       const storedSyncMeta = Storage.get(SYNC_META_STORAGE, {
         revision: 0,
@@ -1290,8 +1256,8 @@
       });
 
       const syncState = {
-        status: gasWebAppUrl ? 'idle' : 'disconnected', // disconnected | idle | pending | syncing | ok | error
-        message: gasWebAppUrl ? 'Đã gắn URL, chờ đồng bộ' : 'Chưa gắn Web App URL',
+        status: hasGasConfig() ? 'idle' : 'disconnected', // disconnected | idle | pending | syncing | ok | error
+        message: hasGasConfig() ? 'Đã cấu hình, chờ đồng bộ' : 'Chưa nhập Web App URL / APP_TOKEN',
         dirty: Boolean(storedSyncMeta && storedSyncMeta.dirty),
         lastSyncedAt: Number(storedSyncMeta && storedSyncMeta.lastSyncedAt) || 0,
         revision: Number(storedSyncMeta && storedSyncMeta.revision) || 0,
@@ -1299,8 +1265,7 @@
         queued: false,
         localMutationSeq: 0,
         debounceTimer: null,
-        aiProviders: null, // { gemini: bool, deepseek: bool }
-        cloudStatus: isTelegramMiniApp && tg.CloudStorage ? 'Sẵn sàng' : 'Không khả dụng'
+        aiProviders: null // { gemini: bool, deepseek: bool }
       };
 
       // UI State
@@ -1332,119 +1297,8 @@
       // Confirm Modal Callback
       let confirmCallback = null;
 
-      // Telegram helpers
-      function haptic(type) {
-        if (!isTelegramMiniApp || !tg.HapticFeedback) return;
-        try {
-          if (type === 'success' || type === 'warning' || type === 'error') {
-            tg.HapticFeedback.notificationOccurred(type);
-          } else {
-            tg.HapticFeedback.impactOccurred('light');
-          }
-        } catch (e) {}
-      }
-
-      function updateTelegramBackButton() {
-        if (!isTelegramMiniApp || !tg.BackButton) return;
-        try {
-          const hasOpenOverlay = Boolean(
-            document.getElementById('modal-confirm')?.classList.contains('open') ||
-            document.getElementById('modal-writer')?.classList.contains('open') ||
-            document.getElementById('modal-word')?.classList.contains('open') ||
-            document.getElementById('modal-srs')?.classList.contains('open') ||
-            document.getElementById('modal-practice')?.classList.contains('open') ||
-            (document.getElementById('view-freewrite') && !document.getElementById('view-freewrite').classList.contains('hidden'))
-          );
-          if (hasOpenOverlay) {
-            tg.BackButton.show();
-          } else {
-            tg.BackButton.hide();
-          }
-        } catch (e) {}
-      }
-
-      function handleTelegramBackButton() {
-        haptic('light');
-        if (document.getElementById('modal-confirm')?.classList.contains('open')) {
-          confirmCallback = null;
-          closeModal('modal-confirm');
-          return;
-        }
-        if (document.getElementById('modal-writer')?.classList.contains('open')) {
-          closeModal('modal-writer');
-          return;
-        }
-        const freewrite = document.getElementById('view-freewrite');
-        if (freewrite && !freewrite.classList.contains('hidden')) {
-          closeFreeWriteScreen();
-          return;
-        }
-        if (document.getElementById('modal-practice')?.classList.contains('open')) {
-          closePracticeModal();
-          return;
-        }
-        if (document.getElementById('modal-srs')?.classList.contains('open')) {
-          closeModal('modal-srs');
-          return;
-        }
-        if (document.getElementById('modal-word')?.classList.contains('open')) {
-          closeModal('modal-word');
-        }
-      }
-
-      // Telegram CloudStorage helpers
       function isValidGasUrl(url) {
         return GAS_URL_RE.test(String(url || '').trim());
-      }
-
-      function cloudStorageGet(key) {
-        return new Promise((resolve) => {
-          if (!isTelegramMiniApp || !tg.CloudStorage || typeof tg.CloudStorage.getItem !== 'function') {
-            resolve({ ok: false, value: '' });
-            return;
-          }
-          try {
-            tg.CloudStorage.getItem(key, (err, value) => {
-              if (err) {
-                resolve({ ok: false, value: '' });
-              } else {
-                resolve({ ok: true, value: String(value || '') });
-              }
-            });
-          } catch (e) {
-            resolve({ ok: false, value: '' });
-          }
-        });
-      }
-
-      function cloudStorageSet(key, value) {
-        return new Promise((resolve) => {
-          if (!isTelegramMiniApp || !tg.CloudStorage || typeof tg.CloudStorage.setItem !== 'function') {
-            resolve(false);
-            return;
-          }
-          try {
-            tg.CloudStorage.setItem(key, String(value || ''), (err, stored) => {
-              resolve(!err && Boolean(stored !== false));
-            });
-          } catch (e) {
-            resolve(false);
-          }
-        });
-      }
-
-      function cloudStorageRemove(key) {
-        return new Promise((resolve) => {
-          if (!isTelegramMiniApp || !tg.CloudStorage || typeof tg.CloudStorage.removeItem !== 'function') {
-            resolve(false);
-            return;
-          }
-          try {
-            tg.CloudStorage.removeItem(key, (err) => resolve(!err));
-          } catch (e) {
-            resolve(false);
-          }
-        });
       }
 
       function persistSyncMeta() {
@@ -1455,34 +1309,31 @@
         });
       }
 
-      function saveGasUrl(url) {
-        const clean = String(url || '').trim();
-        gasWebAppUrl = clean;
-        Storage.set(GAS_URL_STORAGE, clean);
-        syncState.status = clean ? 'idle' : 'disconnected';
-        syncState.message = clean ? 'Đã lưu URL, chuẩn bị kết nối' : 'Chưa gắn Web App URL';
+      function saveGasConfig(url, token) {
+        const cleanUrl = String(url || '').trim();
+        const cleanToken = String(token || '').trim();
+        gasWebAppUrl = cleanUrl;
+        gasAppToken = cleanToken;
+        Storage.set(GAS_URL_STORAGE, cleanUrl);
+        Storage.set(GAS_TOKEN_STORAGE, cleanToken);
+        syncState.status = hasGasConfig() ? 'idle' : 'disconnected';
+        syncState.message = hasGasConfig() ? 'Đã lưu cấu hình, chuẩn bị kết nối' : 'Chưa nhập Web App URL / APP_TOKEN';
         updateSyncUI();
-        cloudStorageSet(CLOUD_KEY_GAS_URL, clean).then((ok) => {
-          syncState.cloudStatus = ok ? 'CloudStorage: Đã đồng bộ URL' : 'CloudStorage: Chỉ lưu cục bộ';
-          updateSyncUI();
-        });
       }
 
-      function clearGasUrl() {
+      function clearGasConfig() {
         if (syncState.debounceTimer) {
           clearTimeout(syncState.debounceTimer);
           syncState.debounceTimer = null;
         }
         gasWebAppUrl = '';
+        gasAppToken = '';
         Storage.set(GAS_URL_STORAGE, '');
+        Storage.set(GAS_TOKEN_STORAGE, '');
         syncState.status = 'disconnected';
         syncState.message = 'Đã ngắt kết nối';
         syncState.aiProviders = null;
         updateSyncUI();
-        cloudStorageRemove(CLOUD_KEY_GAS_URL).then(() => {
-          syncState.cloudStatus = 'CloudStorage: Đã xóa URL';
-          updateSyncUI();
-        });
       }
 
       function updateSyncUI() {
@@ -1491,7 +1342,6 @@
         const pill = document.getElementById('sync-status-pill');
         const detail = document.getElementById('sync-detail-status');
         const lastEl = document.getElementById('sync-last-time');
-        const cloudEl = document.getElementById('sync-cloud-status');
         const countsEl = document.getElementById('sync-record-counts');
 
         let dotCls = 'bg-[#A1A1AA]';
@@ -1514,7 +1364,7 @@
           dotCls = 'bg-[#C83E2B]';
           shortText = 'Lỗi sync';
           pillCls = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FDF1EF] text-[#C83E2B] border border-[#F5D6D1] shrink-0';
-        } else if (syncState.status === 'idle' && gasWebAppUrl) {
+        } else if (syncState.status === 'idle' && hasGasConfig()) {
           dotCls = 'bg-[#C97A00]';
           shortText = 'Sẵn sàng';
         }
@@ -1527,27 +1377,24 @@
         }
         if (detail) detail.textContent = syncState.message || shortText;
         if (lastEl) lastEl.textContent = formatSyncTime(syncState.lastSyncedAt);
-        if (cloudEl) cloudEl.textContent = syncState.cloudStatus || '';
         if (countsEl) {
           countsEl.textContent = `${(appData.words || []).length} từ · ${(appData.checkins || []).length} ngày · ${(appData.journals || []).length} nhật ký`;
         }
       }
 
       function translateGasError(code, fallbackMsg) {
-        if (code === 'AUTH_EXPIRED') return 'Phiên Telegram đã hết hạn. Vui lòng đóng và mở lại Mini App.';
-        if (code === 'FORBIDDEN_USER') return 'Tài khoản Telegram này chưa khớp ALLOWED_TELEGRAM_ID trong Apps Script.';
-        if (code === 'SERVER_NOT_CONFIGURED') return 'Apps Script chưa cấu hình BOT_TOKEN hoặc ALLOWED_TELEGRAM_ID.';
+        if (code === 'UNAUTHORIZED') return 'Mã bảo mật APP_TOKEN không đúng. Kiểm tra lại với Script Properties trên Apps Script.';
+        if (code === 'SERVER_NOT_CONFIGURED') return 'Apps Script chưa cấu hình APP_TOKEN trong Script Properties.';
         if (code === 'AI_NOT_CONFIGURED') return 'Chưa gắn GEMINI_API_KEY hoặc DEEPSEEK_API_KEY trong Script Properties.';
-        if (code === 'UNAUTHORIZED') return 'Chữ ký Telegram không hợp lệ. Kiểm tra lại BOT_TOKEN trong Apps Script.';
         return fallbackMsg || 'Không thể kết nối tới Google Apps Script.';
       }
 
       async function gasRequest(action, payload, opts) {
-        if (!isTelegramMiniApp || !tg.initData) {
-          throw new Error('Ứng dụng chỉ hoạt động bên trong Telegram Mini App.');
-        }
         if (!gasWebAppUrl || !isValidGasUrl(gasWebAppUrl)) {
           throw new Error('Chưa cấu hình Apps Script Web App URL hợp lệ.');
+        }
+        if (!gasAppToken) {
+          throw new Error('Chưa nhập Mã bảo mật (APP_TOKEN).');
         }
 
         const options = {
@@ -1559,7 +1406,7 @@
           },
           body: JSON.stringify({
             action,
-            initData: tg.initData,
+            token: gasAppToken,
             payload: payload || {}
           })
         };
@@ -1590,20 +1437,19 @@
       }
 
       async function pingSheet(opts) {
-        if (!gasWebAppUrl) return false;
+        if (!hasGasConfig()) return false;
         const silent = Boolean(opts && opts.silent);
         syncState.status = 'syncing';
         syncState.message = 'Đang kiểm tra kết nối...';
         updateSyncUI();
         try {
-          const res = await gasRequest('ping', {});
+          await gasRequest('ping', {});
           syncState.status = syncState.dirty ? 'pending' : 'ok';
-          syncState.message = `Kết nối OK (${res.user && res.user.id ? 'ID ' + res.user.id : 'Telegram'})`;
+          syncState.message = 'Kết nối OK (APP_TOKEN hợp lệ)';
           updateSyncUI();
           if (currentTab === 'settings') renderSettingsTab();
           if (!silent) {
-            haptic('success');
-            showToast('Kết nối Apps Script thành công & đã xác thực Telegram!', 'success');
+            showToast('Kết nối Apps Script thành công!', 'success');
           }
           return true;
         } catch (err) {
@@ -1612,7 +1458,6 @@
           updateSyncUI();
           if (currentTab === 'settings') renderSettingsTab();
           if (!silent) {
-            haptic('error');
             showToast(err.message, 'error');
           }
           return false;
@@ -1628,7 +1473,7 @@
       }
 
       async function pullFromSheet(opts) {
-        if (!gasWebAppUrl) return false;
+        if (!hasGasConfig()) return false;
         const silent = Boolean(opts && opts.silent);
         const force = Boolean(opts && opts.force);
 
@@ -1661,7 +1506,6 @@
             persistSyncMeta();
             refreshAllRenderedTabs();
             if (!silent) {
-              haptic('success');
               showToast(`Đã tải ${appData.words.length} từ vựng từ Google Sheet!`, 'success');
             }
           }
@@ -1671,14 +1515,13 @@
           syncState.message = err.message;
           updateSyncUI();
           if (!silent) {
-            haptic('error');
             showToast(`Lỗi tải từ Sheet: ${err.message}`, 'error');
           }
           return false;
         } finally {
           syncState.inFlight = false;
           updateSyncUI();
-          if (syncState.queued && gasWebAppUrl) {
+          if (syncState.queued && hasGasConfig()) {
             syncState.queued = false;
             syncWithSheet({ silent: true });
           }
@@ -1686,7 +1529,7 @@
       }
 
       async function syncWithSheet(opts) {
-        if (!gasWebAppUrl) return false;
+        if (!hasGasConfig()) return false;
         const silent = Boolean(opts && opts.silent);
         const keepalive = Boolean(opts && opts.keepalive);
 
@@ -1731,7 +1574,6 @@
             persistSyncMeta();
             refreshAllRenderedTabs();
             if (!silent) {
-              haptic('success');
               showToast(`Đồng bộ thành công! (${appData.words.length} từ vựng)`, 'success');
             }
           }
@@ -1742,55 +1584,15 @@
           syncState.message = err.message;
           persistSyncMeta();
           if (!silent) {
-            haptic('error');
             showToast(`Lỗi đồng bộ: ${err.message}`, 'error');
           }
           return false;
         } finally {
           syncState.inFlight = false;
           updateSyncUI();
-          if (syncState.queued && gasWebAppUrl) {
+          if (syncState.queued && hasGasConfig()) {
             syncState.queued = false;
             syncWithSheet({ silent: true });
-          }
-        }
-      }
-
-      async function bootstrapCloudAndSync() {
-        const [cloudUrlRes, cloudAiRes] = await Promise.all([
-          cloudStorageGet(CLOUD_KEY_GAS_URL),
-          cloudStorageGet(CLOUD_KEY_AI_PROVIDER)
-        ]);
-
-        if (cloudUrlRes.ok) {
-          syncState.cloudStatus = 'CloudStorage: Đã kết nối';
-          const cloudUrl = String(cloudUrlRes.value || '').trim();
-          if (cloudUrl && isValidGasUrl(cloudUrl)) {
-            if (cloudUrl !== gasWebAppUrl) {
-              gasWebAppUrl = cloudUrl;
-              Storage.set(GAS_URL_STORAGE, cloudUrl);
-            }
-          } else if (gasWebAppUrl && isValidGasUrl(gasWebAppUrl)) {
-            // Đẩy URL đang có ở máy lên CloudStorage để thiết bị khác tự nhận
-            await cloudStorageSet(CLOUD_KEY_GAS_URL, gasWebAppUrl);
-            syncState.cloudStatus = 'CloudStorage: Đã đồng bộ URL';
-          }
-        } else {
-          syncState.cloudStatus = 'CloudStorage: Dùng cache trên máy';
-        }
-
-        if (cloudAiRes.ok && (cloudAiRes.value === 'auto' || cloudAiRes.value === 'gemini' || cloudAiRes.value === 'deepseek')) {
-          aiConfig.provider = cloudAiRes.value;
-          Storage.set(AI_KEY_STORAGE, aiConfig);
-        }
-
-        renderSettingsTab();
-
-        if (gasWebAppUrl) {
-          if (syncState.dirty) {
-            await syncWithSheet({ silent: true });
-          } else {
-            await pullFromSheet({ silent: true });
           }
         }
       }
@@ -1806,7 +1608,7 @@
         syncState.dirty = true;
         persistSyncMeta();
 
-        if (!gasWebAppUrl) {
+        if (!hasGasConfig()) {
           syncState.status = 'disconnected';
           syncState.message = 'Đã lưu trên máy (chưa nối Google Sheets)';
           updateSyncUI();
@@ -1995,7 +1797,6 @@
         if (el.classList.contains('fullscreen-page')) {
           document.body.style.overflow = 'hidden';
         }
-        updateTelegramBackButton();
       }
 
       // [CẬP NHẬT] Đóng modal hoặc trang toàn màn hình; chỉ mở lại cuộn nền khi không còn trang toàn màn hình nào đang mở
@@ -2007,7 +1808,6 @@
         if (!hasOpenFullscreen) {
           document.body.style.overflow = '';
         }
-        updateTelegramBackButton();
       }
 
       function askConfirm(title, message, onOk) {
@@ -2063,7 +1863,6 @@
         const today = getTodayKey();
         if (!appData.checkins.includes(today)) {
           appData.checkins.push(today);
-          haptic('success');
           saveAppData();
           if (!silent) showToast('Đã điểm danh hôm nay! Giữ vững chuỗi học nhé.', 'success');
         } else if (!silent) {
@@ -2076,9 +1875,6 @@
       // 7. TAB SWITCHING
       // ============================================================
       function switchTab(tabName) {
-        if (currentTab !== tabName) {
-          haptic('light');
-        }
         currentTab = tabName;
         document.querySelectorAll('.tab-panel').forEach(panel => {
           panel.classList.toggle('active', panel.id === `tab-${tabName}`);
@@ -2337,8 +2133,8 @@
           showToast('Vui lòng nhập chữ Hán trước khi gọi ✨ AI.', 'error');
           return;
         }
-        if (!gasWebAppUrl) {
-          showToast('Chưa kết nối Apps Script. Hãy sang tab "Sao lưu" dán Web App URL trước.', 'error');
+        if (!hasGasConfig()) {
+          showToast('Chưa kết nối Apps Script. Hãy sang tab "Sao lưu" nhập Web App URL và APP_TOKEN trước.', 'error');
           statusEl.textContent = 'Chưa kết nối Apps Script proxy. Bạn vẫn có thể dùng nút "Tự điền (0đ)" miễn phí.';
           return;
         }
@@ -2375,12 +2171,10 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
           if (parsed.mnemonic) document.getElementById('word-mnemonic').value = parsed.mnemonic;
           if (parsed.example) document.getElementById('word-example').value = parsed.example;
 
-          haptic('success');
           const usedLabel = res.providerUsed === 'deepseek' ? 'DeepSeek' : 'Gemini';
           statusEl.textContent = `✨ ${usedLabel} đã hoàn tất dịch nghĩa và câu chuyện chiết tự!`;
           showToast(`✨ ${usedLabel} đã tạo chiết tự & dịch nghĩa thành công!`, 'success');
         } catch (err) {
-          haptic('error');
           statusEl.textContent = `Lỗi kết nối AI: ${err.message}. Đã chuyển sang tự điền 0đ.`;
           showToast('Không thể kết nối AI, đã dùng chế độ 0đ.', 'error');
           autoFillFree();
@@ -2584,7 +2378,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             target.nextReview = getStartOfDayTimestamp(todayStart, nextDays);
           }
           target.updatedAt = Date.now();
-          haptic(rating === 'again' ? 'warning' : 'success');
           saveAppData();
         }
         srsIndex++;
@@ -2788,23 +2581,14 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
       }
 
       function renderSettingsTab() {
-        const userDisplayEl = document.getElementById('tg-user-display');
-        const userIdEl = document.getElementById('tg-user-id');
-        if (userDisplayEl && userIdEl) {
-          if (tgUser && tgUser.id) {
-            const nameParts = [tgUser.first_name || '', tgUser.last_name || ''].filter(Boolean).join(' ').trim();
-            const handle = tgUser.username ? ` (@${tgUser.username})` : '';
-            userDisplayEl.textContent = (nameParts || 'Telegram User') + handle;
-            userIdEl.textContent = String(tgUser.id);
-          } else {
-            userDisplayEl.textContent = 'Không xác định';
-            userIdEl.textContent = '—';
-          }
-        }
-
         const gasInput = document.getElementById('gas-url-input');
         if (gasInput && document.activeElement !== gasInput) {
           gasInput.value = gasWebAppUrl || '';
+        }
+
+        const tokenInput = document.getElementById('gas-token-input');
+        if (tokenInput && document.activeElement !== tokenInput) {
+          tokenInput.value = gasAppToken || '';
         }
 
         const countsEl = document.getElementById('sync-record-counts');
@@ -2841,7 +2625,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
         if (aiPill) {
           const g = syncState.aiProviders && syncState.aiProviders.gemini;
           const d = syncState.aiProviders && syncState.aiProviders.deepseek;
-          if (!gasWebAppUrl) {
+          if (!hasGasConfig()) {
             aiPill.textContent = 'Chờ kết nối';
             aiPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] shrink-0';
           } else if (syncState.aiProviders === null) {
@@ -2913,7 +2697,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
       async function copyJsonPayload(dataObj, successMsg) {
         const jsonStr = JSON.stringify(buildBackupPayload(dataObj), null, 2);
         const ok = await copyTextToClipboard(jsonStr);
-        haptic(ok ? 'success' : 'error');
         showToast(ok ? (successMsg || 'Đã sao chép JSON vào clipboard!') : 'Không thể sao chép tự động trên thiết bị này.', ok ? 'success' : 'error');
       }
 
@@ -2976,11 +2759,9 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
           renderNotebookTab();
           renderLibraryTab();
           renderSettingsTab();
-          haptic('success');
           showToast(`Đã khôi phục ${appData.words.length} từ vựng và đang đồng bộ lên Google Sheet!`, 'success');
           return true;
         } catch (err) {
-          haptic('error');
           showToast(`Lỗi nhập JSON: ${err.message}`, 'error');
           return false;
         }
@@ -3068,7 +2849,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             date: getTodayKey(),
             updatedAt: now
           });
-          haptic('success');
           saveAppData();
           journalInput.value = '';
           document.getElementById('journal-note-input').value = '';
@@ -3152,7 +2932,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             });
             showToast(`Đã thêm "${hanzi}" vào Sổ học!`, 'success');
           }
-          haptic('success');
           saveAppData();
           renderNotebookTab();
           renderTodayTab();
@@ -3234,7 +3013,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
           if (word) speakChinese(word.hanzi, 0.9);
         });
         document.getElementById('btn-srs-flip').addEventListener('click', () => {
-          haptic('light');
           document.getElementById('srs-back-content').classList.remove('hidden');
           document.getElementById('srs-flip-wrap').classList.add('hidden');
           document.getElementById('srs-rate-wrap').classList.remove('hidden');
@@ -3271,38 +3049,41 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
         const headerSyncPill = document.getElementById('header-sync-pill');
         if (headerSyncPill) {
           headerSyncPill.addEventListener('click', () => {
-            haptic('light');
-            if (!gasWebAppUrl) {
+            if (!hasGasConfig()) {
               switchTab('settings');
-              showToast('Hãy dán Apps Script Web App URL để bật đồng bộ Google Sheets.', 'info');
+              showToast('Hãy nhập Apps Script Web App URL và mã APP_TOKEN để bật đồng bộ.', 'info');
               return;
             }
             syncWithSheet({ silent: false });
           });
         }
 
-        // Tab 5: Settings, Telegram Sync & Backup Controls
-        document.getElementById('btn-copy-tg-id').addEventListener('click', async () => {
-          const id = tgUser && tgUser.id ? String(tgUser.id) : '';
-          if (!id) {
-            showToast('Không lấy được Telegram User ID.', 'error');
-            return;
+        // Tab 5: Settings, Google Sheets Sync & Backup Controls
+        document.getElementById('btn-toggle-gas-token').addEventListener('click', () => {
+          const inp = document.getElementById('gas-token-input');
+          const btn = document.getElementById('btn-toggle-gas-token');
+          if (inp.type === 'password') {
+            inp.type = 'text';
+            btn.textContent = 'Ẩn';
+          } else {
+            inp.type = 'password';
+            btn.textContent = 'Hiện';
           }
-          const ok = await copyTextToClipboard(id);
-          haptic(ok ? 'success' : 'error');
-          showToast(ok ? `Đã sao chép Telegram ID: ${id}` : 'Không thể sao chép tự động, hãy chọn thủ công.', ok ? 'success' : 'error');
         });
 
         document.getElementById('btn-save-gas-url').addEventListener('click', async () => {
           const rawUrl = document.getElementById('gas-url-input').value.trim();
+          const rawToken = document.getElementById('gas-token-input').value.trim();
           if (!isValidGasUrl(rawUrl)) {
-            haptic('error');
             showToast('URL không hợp lệ. Phải có dạng https://script.google.com/macros/s/.../exec', 'error');
             return;
           }
-          saveGasUrl(rawUrl);
-          haptic('success');
-          showToast('Đã lưu URL (và gửi lên Telegram CloudStorage). Đang kiểm tra kết nối...', 'info');
+          if (!rawToken) {
+            showToast('Vui lòng nhập Mã bảo mật (APP_TOKEN) khớp với Apps Script.', 'error');
+            return;
+          }
+          saveGasConfig(rawUrl, rawToken);
+          showToast('Đã lưu cấu hình trên máy. Đang kiểm tra kết nối...', 'info');
           const ok = await pingSheet({ silent: false });
           if (ok) {
             await syncWithSheet({ silent: false });
@@ -3311,34 +3092,31 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
         });
 
         document.getElementById('btn-sync-now').addEventListener('click', () => {
-          if (!gasWebAppUrl) {
-            showToast('Chưa gắn Web App URL.', 'error');
+          if (!hasGasConfig()) {
+            showToast('Chưa nhập đủ Web App URL và APP_TOKEN.', 'error');
             return;
           }
-          haptic('light');
           syncWithSheet({ silent: false });
         });
 
         document.getElementById('btn-pull-sheet').addEventListener('click', () => {
-          if (!gasWebAppUrl) {
-            showToast('Chưa gắn Web App URL.', 'error');
+          if (!hasGasConfig()) {
+            showToast('Chưa nhập đủ Web App URL và APP_TOKEN.', 'error');
             return;
           }
-          haptic('light');
           pullFromSheet({ silent: false, force: true });
         });
 
         document.getElementById('btn-clear-gas-url').addEventListener('click', () => {
-          if (!gasWebAppUrl) {
+          if (!gasWebAppUrl && !gasAppToken) {
             showToast('Hiện chưa kết nối Google Sheets.', 'info');
             return;
           }
           askConfirm(
             'Ngắt kết nối Google Sheets?',
-            'URL sẽ bị xóa khỏi máy này và Telegram CloudStorage. Dữ liệu trên Google Sheet vẫn được giữ nguyên.',
+            'URL và APP_TOKEN sẽ bị xóa khỏi máy này. Dữ liệu trên Google Sheet vẫn được giữ nguyên.',
             () => {
-              clearGasUrl();
-              haptic('warning');
+              clearGasConfig();
               renderSettingsTab();
               showToast('Đã ngắt kết nối Google Sheets.', 'info');
             }
@@ -3350,15 +3128,13 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             provider: document.getElementById('ai-provider-select').value || 'auto'
           };
           Storage.set(AI_KEY_STORAGE, aiConfig);
-          cloudStorageSet(CLOUD_KEY_AI_PROVIDER, aiConfig.provider);
-          haptic('success');
           renderSettingsTab();
           showToast('Đã lưu ưu tiên nhà cung cấp AI!', 'success');
         });
 
         document.getElementById('btn-check-ai-status').addEventListener('click', () => {
-          if (!gasWebAppUrl) {
-            showToast('Hãy kết nối Apps Script Web App URL trước.', 'error');
+          if (!hasGasConfig()) {
+            showToast('Hãy nhập Web App URL và APP_TOKEN trước.', 'error');
             return;
           }
           pingSheet({ silent: false });
@@ -3424,7 +3200,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
               renderNotebookTab();
               renderLibraryTab();
               renderSettingsTab();
-              haptic('warning');
               showToast('Đã nạp 5 từ mẫu ban đầu.', 'info');
             }
           );
@@ -3477,7 +3252,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
               const order = ['new', 'learning', 'mastered'];
               w.level = order[(order.indexOf(w.level) + 1) % order.length];
               w.updatedAt = Date.now();
-              haptic('light');
               saveAppData();
               renderNotebookTab();
               renderTodayTab();
@@ -3498,7 +3272,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
               if (appData.writeSrs && appData.writeSrs[id]) {
                 delete appData.writeSrs[id];
               }
-              haptic('warning');
               saveAppData();
               renderNotebookTab();
               renderTodayTab();
@@ -3515,7 +3288,6 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             appData.tombstones = cloneTombstones(appData.tombstones);
             appData.tombstones.journals[id] = Date.now();
             appData.journals = appData.journals.filter(item => item.id !== id);
-            haptic('warning');
             saveAppData();
             renderTodayTab();
             renderSettingsTab();
@@ -3536,7 +3308,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
           }
         });
 
-        // Guarded PWA install prompt support (not shown in Telegram Mini App mode)
+        // PWA install prompt support
         let deferredInstallPrompt = null;
         window.addEventListener('beforeinstallprompt', (e) => {
           e.preventDefault();
@@ -3656,8 +3428,8 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
 
       // Hàm gọi AI dùng chung qua Apps Script Proxy (API Key nằm kín trong Script Properties)
       async function callPracticeAI(promptText) {
-        if (!gasWebAppUrl) {
-          throw new Error('Chưa kết nối Apps Script. Hãy sang tab "Sao lưu" dán Web App URL trước.');
+        if (!hasGasConfig()) {
+          throw new Error('Chưa kết nối Apps Script. Hãy sang tab "Sao lưu" nhập Web App URL và APP_TOKEN trước.');
         }
         const res = await gasRequest('ai', {
           provider: aiConfig.provider || 'auto',
@@ -3868,8 +3640,8 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
                 <button type="button" id="btn-sp-stop" disabled></button>
               </div>
               <div id="sp-result-box" class="rounded-xl bg-[#FFF7E6] border border-[#F6DFB0] p-3.5 text-xs text-[#92400E] leading-relaxed text-left space-y-1">
-                <div class="font-bold">Telegram WebView chưa hỗ trợ chấm phát âm tự động</div>
-                <div>Trình duyệt tích hợp bên trong Telegram hiện hạn chế Web Speech API (nhất là trên iOS). Bạn vẫn có thể bấm <strong>🔊 Nghe giọng mẫu</strong> phía trên để nhại theo hoặc chuyển sang chế độ luyện nghe/viết/ghép thẻ.</div>
+                <div class="font-bold">Trình duyệt chưa hỗ trợ chấm phát âm tự động</div>
+                <div>Trình duyệt hiện tại chưa hỗ trợ Web Speech API (khuyên dùng Chrome/Edge trên Android hoặc máy tính, hoặc Safari bản mới). Bạn vẫn có thể bấm <strong>🔊 Nghe giọng mẫu</strong> phía trên để nhại theo hoặc chuyển sang chế độ luyện nghe/viết/ghép thẻ.</div>
               </div>
               `}
             </div>
@@ -4610,7 +4382,6 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
         if (!view) return;
         view.classList.remove('hidden');
         document.body.style.overflow = 'hidden';
-        updateTelegramBackButton();
       }
 
       // Hàm đóng giao diện toàn màn hình Luyện viết, dọn timer tự chấm và khôi phục cuộn trang
@@ -4620,7 +4391,6 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
         if (!view) return;
         view.classList.add('hidden');
         document.body.style.overflow = '';
-        updateTelegramBackButton();
       }
 
       // Hàm lấy bản ghi SRS Luyện viết riêng của một từ theo wordId (hoàn toàn độc lập với SRS Flashcard)
@@ -4765,7 +4535,6 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
           }
 
           rec.updatedAt = Date.now();
-          haptic(rating === 'again' ? 'warning' : 'success');
           saveAppData();
           updateFreeWriteHeaderStats(personalHanziWords);
           wordIdx++;
@@ -5400,61 +5169,10 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
         }, { once: true });
       }
 
-      function showTelegramLockScreen() {
-        const header = document.querySelector('header.app-top-header');
-        const main = document.querySelector('main');
-        const mobileNav = document.querySelector('nav[aria-label="Điều hướng di động"]');
-        const lockScreen = document.getElementById('tg-lock-screen');
-        if (header) header.classList.add('hidden');
-        if (main) main.classList.add('hidden');
-        if (mobileNav) mobileNav.classList.add('hidden');
-        if (lockScreen) lockScreen.classList.remove('hidden');
-
-        // Kiểm tra dữ liệu cũ trên trình duyệt hiện tại để người dùng không bị mất đường backup
-        const legacyData = Storage.get(STORAGE_KEY, null);
-        const legacyWords = legacyData && Array.isArray(legacyData.words) ? legacyData.words : [];
-        if (legacyWords.length > 0) {
-          const box = document.getElementById('tg-legacy-backup-box');
-          const countEl = document.getElementById('tg-legacy-count');
-          if (countEl) countEl.textContent = `${legacyWords.length} từ vựng`;
-          if (box) box.classList.remove('hidden');
-
-          const dlBtn = document.getElementById('btn-legacy-download-json');
-          if (dlBtn) {
-            dlBtn.addEventListener('click', () => {
-              downloadJsonPayload(legacyData, `so-tay-han-ngu-legacy-${getTodayKey()}.json`);
-            });
-          }
-          const cpBtn = document.getElementById('btn-legacy-copy-json');
-          if (cpBtn) {
-            cpBtn.addEventListener('click', () => {
-              copyJsonPayload(legacyData, 'Đã sao chép bản sao lưu JSON cũ!');
-            });
-          }
-        }
-      }
-
       // ============================================================
       // 17. INITIALIZATION
       // ============================================================
       function init() {
-        if (!isTelegramMiniApp) {
-          showTelegramLockScreen();
-          return;
-        }
-
-        // Khởi tạo giao diện & API gốc của Telegram Mini App
-        try {
-          tg.ready();
-          tg.expand();
-          if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#FAF8F5');
-          if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#FAF8F5');
-          if (typeof tg.setBottomBarColor === 'function') tg.setBottomBarColor('#FFFFFF');
-          if (tg.BackButton && typeof tg.BackButton.onClick === 'function') {
-            tg.BackButton.onClick(handleTelegramBackButton);
-          }
-        } catch (e) {}
-
         registerServiceWorker();
         preloadChineseVoice(); // [MỚI] Nạp sẵn giọng đọc tiếng Trung để thẻ SRS đầu tiên phát âm ngay lập tức
         initWakeLock();        // [MỚI] Giữ màn hình điện thoại luôn sáng khi đang mở ứng dụng
@@ -5466,17 +5184,22 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
         renderSpeakingTab();
         renderSettingsTab();
         updateSyncUI();
-        updateTelegramBackButton();
 
-        // Đẩy nốt thay đổi chưa sync khi người dùng ẩn hoặc đóng Mini App
+        // Đẩy nốt thay đổi chưa sync khi người dùng rời tab hoặc đóng app
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'hidden' && syncState.dirty && gasWebAppUrl) {
+          if (document.visibilityState === 'hidden' && syncState.dirty && hasGasConfig()) {
             syncWithSheet({ keepalive: true, silent: true });
           }
         });
 
-        // Đồng bộ cấu hình từ Telegram CloudStorage rồi tự động kéo/merge dữ liệu từ Google Sheets
-        bootstrapCloudAndSync();
+        // Tự động kéo/đồng bộ dữ liệu từ Google Sheets nếu đã cấu hình URL + APP_TOKEN
+        if (hasGasConfig()) {
+          if (syncState.dirty) {
+            syncWithSheet({ silent: true });
+          } else {
+            pullFromSheet({ silent: true });
+          }
+        }
       }
 
       if (document.readyState === 'loading') {

@@ -1,20 +1,18 @@
 /**
- * Sổ Tay Hán Ngữ — Google Apps Script Backend (Telegram Mini App)
+ * Sổ Tay Hán Ngữ — Google Apps Script Backend (PWA + Google Sheets)
  *
  * Bảo mật:
  * - Không lưu bất kỳ API key hay token nào trong file code này.
  * - Cấu hình toàn bộ bí mật trong: Project Settings -> Script Properties:
- *   + BOT_TOKEN            (bắt buộc): Token bot Telegram từ @BotFather
- *   + ALLOWED_TELEGRAM_ID  (bắt buộc): Telegram User ID của bạn (nhiều ID cách nhau dấu phẩy)
- *   + MAX_AUTH_AGE_SEC     (tùy chọn): Thời hạn initData, mặc định 86400 (24 giờ)
- *   + GEMINI_API_KEY       (tùy chọn): API Key Google Gemini cho tính năng ✨ AI
- *   + GEMINI_MODEL         (tùy chọn): Mặc định 'gemini-2.0-flash'
- *   + DEEPSEEK_API_KEY     (tùy chọn): API Key DeepSeek cho tính năng ✨ AI
- *   + DEEPSEEK_MODEL       (tùy chọn): Mặc định 'deepseek-chat'
+ *   + APP_TOKEN         (bắt buộc): Mã bảo mật tự đặt để khóa đọc/ghi Sheet và proxy AI
+ *   + GEMINI_API_KEY    (tùy chọn): API Key Google Gemini cho tính năng ✨ AI
+ *   + GEMINI_MODEL      (tùy chọn): Mặc định 'gemini-2.0-flash'
+ *   + DEEPSEEK_API_KEY  (tùy chọn): API Key DeepSeek cho tính năng ✨ AI
+ *   + DEEPSEEK_MODEL    (tùy chọn): Mặc định 'deepseek-chat'
  *
  * Deploy Web App:
  * - Execute as: Me
- * - Who has access: Anyone (bắt buộc để Mini App gọi được; mọi request dữ liệu đều bị chặn bởi HMAC-SHA256 + ALLOWED_TELEGRAM_ID)
+ * - Who has access: Anyone (bắt buộc để PWA trên trình duyệt gọi được; mọi request dữ liệu/AI đều bị chặn bởi APP_TOKEN)
  */
 
 const SHEET_SCHEMA = {
@@ -28,8 +26,6 @@ const SHEET_SCHEMA = {
 const SHEET_ORDER = ['words', 'checkins', 'journals', 'writeSrs', '_meta'];
 const VALID_LEVELS = { new: true, learning: true, mastered: true };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const DEFAULT_MAX_AUTH_AGE_SEC = 86400;
-const CLOCK_SKEW_SEC = 300;
 const TOMBSTONE_TTL_MS = 90 * 86400000;
 const LOCK_TIMEOUT_MS = 15000;
 const MAX_AI_PROMPT_LEN = 12000;
@@ -45,13 +41,13 @@ function doGet() {
   return jsonResponse_({
     ok: true,
     service: 'so-tay-han-ngu-gas',
-    version: 2
+    version: 3
   });
 }
 
 /**
  * doPost nhận body JSON gửi với Content-Type: text/plain;charset=utf-8 để tránh CORS preflight.
- * Mọi action đều bắt buộc vượt qua xác thực chữ ký Telegram initData (HMAC-SHA256) + ALLOWED_TELEGRAM_ID.
+ * Mọi action đều bắt buộc vượt qua xác thực APP_TOKEN (so sánh constant-time).
  */
 function doPost(e) {
   let lock = null;
@@ -73,11 +69,11 @@ function doPost(e) {
     }
 
     const action = String(body.action || '').trim();
-    const initData = String(body.initData || '');
+    const token = String(body.token || '');
     const payload = (body.payload && typeof body.payload === 'object') ? body.payload : {};
 
-    // Xác thực chữ ký Telegram & whitelist User ID trước mọi thao tác
-    const auth = verifyTelegramInitData_(initData);
+    // Xác thực mã bảo mật APP_TOKEN trước mọi thao tác
+    verifyAppToken_(token);
     const props = getConfig_();
     const aiProviders = {
       gemini: Boolean(props.geminiApiKey),
@@ -87,11 +83,6 @@ function doPost(e) {
     if (action === 'ping') {
       return jsonResponse_({
         ok: true,
-        user: {
-          id: String(auth.user.id),
-          first_name: String(auth.user.first_name || ''),
-          username: String(auth.user.username || '')
-        },
         aiProviders: aiProviders,
         serverTime: Date.now()
       });
@@ -173,36 +164,22 @@ function testSetupCheck() {
   const report = {
     spreadsheetName: ss.getName(),
     tabsReady: SHEET_ORDER.every(function (name) { return Boolean(ss.getSheetByName(name)); }),
-    hasBotToken: Boolean((sp.getProperty('BOT_TOKEN') || '').trim()),
-    hasAllowedTelegramId: Boolean((sp.getProperty('ALLOWED_TELEGRAM_ID') || '').trim()),
+    hasAppToken: Boolean((sp.getProperty('APP_TOKEN') || '').trim()),
     hasGeminiKey: Boolean((sp.getProperty('GEMINI_API_KEY') || '').trim()),
-    hasDeepseekKey: Boolean((sp.getProperty('DEEPSEEK_API_KEY') || '').trim()),
-    maxAuthAgeSec: Number(sp.getProperty('MAX_AUTH_AGE_SEC')) || DEFAULT_MAX_AUTH_AGE_SEC
+    hasDeepseekKey: Boolean((sp.getProperty('DEEPSEEK_API_KEY') || '').trim())
   };
   Logger.log(JSON.stringify(report, null, 2));
   return report;
 }
 
 // ============================================================
-// 2. CONFIGURATION & TELEGRAM HMAC-SHA256 VERIFICATION
+// 2. CONFIGURATION & APP_TOKEN VERIFICATION
 // ============================================================
 
 function getConfig_() {
   const sp = PropertiesService.getScriptProperties();
-  const botToken = String(sp.getProperty('BOT_TOKEN') || '').trim();
-  const allowedRaw = String(sp.getProperty('ALLOWED_TELEGRAM_ID') || '').trim();
-  const allowedIds = allowedRaw
-    .split(',')
-    .map(function (s) { return s.trim(); })
-    .filter(Boolean);
-
-  const parsedAge = parseInt(String(sp.getProperty('MAX_AUTH_AGE_SEC') || ''), 10);
-  const maxAuthAgeSec = (parsedAge && parsedAge > 0) ? parsedAge : DEFAULT_MAX_AUTH_AGE_SEC;
-
   return {
-    botToken: botToken,
-    allowedIds: allowedIds,
-    maxAuthAgeSec: maxAuthAgeSec,
+    appToken: String(sp.getProperty('APP_TOKEN') || '').trim(),
     geminiApiKey: String(sp.getProperty('GEMINI_API_KEY') || '').trim(),
     geminiModel: String(sp.getProperty('GEMINI_MODEL') || 'gemini-2.0-flash').trim(),
     deepseekApiKey: String(sp.getProperty('DEEPSEEK_API_KEY') || '').trim(),
@@ -217,31 +194,6 @@ function makeAppError_(code, publicMessage) {
   return err;
 }
 
-function parseQueryString_(qs) {
-  const params = {};
-  const parts = String(qs || '').split('&');
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    const eqIdx = part.indexOf('=');
-    const rawKey = eqIdx === -1 ? part : part.slice(0, eqIdx);
-    const rawVal = eqIdx === -1 ? '' : part.slice(eqIdx + 1);
-    const key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
-    const val = decodeURIComponent(rawVal.replace(/\+/g, ' '));
-    params[key] = val;
-  }
-  return params;
-}
-
-function bytesToHex_(bytes) {
-  const out = [];
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
-    out.push((b < 16 ? '0' : '') + b.toString(16));
-  }
-  return out.join('');
-}
-
 function constantTimeEqual_(a, b) {
   const strA = String(a || '');
   const strB = String(b || '');
@@ -254,79 +206,23 @@ function constantTimeEqual_(a, b) {
 }
 
 /**
- * Xác thực Telegram WebApp initData theo chuẩn:
- *   secret_key = HMAC-SHA256(key='WebAppData', message=bot_token)
- *   hash       = hex(HMAC-SHA256(key=secret_key, message=data_check_string))
- * Lưu ý thứ tự tham số & kiểu Byte[] của Google Apps Script:
- *   Utilities.computeHmacSha256Signature(value, key)
+ * Xác thực mã bảo mật APP_TOKEN lưu trong Script Properties (so sánh constant-time).
  */
-function verifyTelegramInitData_(initData) {
+function verifyAppToken_(token) {
   const config = getConfig_();
-  if (!config.botToken || config.allowedIds.length === 0) {
+  if (!config.appToken) {
     throw makeAppError_(
       'SERVER_NOT_CONFIGURED',
-      'Apps Script chưa cấu hình BOT_TOKEN hoặc ALLOWED_TELEGRAM_ID trong Script Properties.'
+      'Apps Script chưa cấu hình APP_TOKEN trong Script Properties.'
     );
   }
 
-  if (!initData || typeof initData !== 'string') {
-    throw makeAppError_('UNAUTHORIZED', 'Thiếu chữ ký xác thực Telegram initData.');
+  const provided = String(token || '').trim();
+  if (!provided || !constantTimeEqual_(provided, config.appToken)) {
+    throw makeAppError_('UNAUTHORIZED', 'Mã bảo mật APP_TOKEN không đúng.');
   }
 
-  let params;
-  try {
-    params = parseQueryString_(initData);
-  } catch (e) {
-    throw makeAppError_('UNAUTHORIZED', 'Chuỗi xác thực Telegram không hợp lệ.');
-  }
-
-  const receivedHash = String(params.hash || '').trim().toLowerCase();
-  if (!receivedHash || !/^[a-f0-9]{64}$/.test(receivedHash)) {
-    throw makeAppError_('UNAUTHORIZED', 'Thiếu hoặc sai định dạng chữ ký Telegram.');
-  }
-
-  const keys = Object.keys(params)
-    .filter(function (k) { return k !== 'hash'; })
-    .sort();
-  const dataCheckString = keys
-    .map(function (k) { return k + '=' + params[k]; })
-    .join('\n');
-
-  // GAS overload: (String, String) -> Byte[], sau đó (Byte[], Byte[]) -> Byte[]
-  const secretKeyBytes = Utilities.computeHmacSha256Signature(config.botToken, 'WebAppData');
-  const dataBytes = Utilities.newBlob(dataCheckString, 'text/plain').getBytes();
-  const signatureBytes = Utilities.computeHmacSha256Signature(dataBytes, secretKeyBytes);
-  const computedHex = bytesToHex_(signatureBytes);
-
-  if (!constantTimeEqual_(computedHex, receivedHash)) {
-    throw makeAppError_('UNAUTHORIZED', 'Chữ ký Telegram không hợp lệ.');
-  }
-
-  const authDate = parseInt(String(params.auth_date || ''), 10);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!isFinite(authDate) || authDate <= 0 || authDate > nowSec + CLOCK_SKEW_SEC) {
-    throw makeAppError_('AUTH_EXPIRED', 'Thời gian xác thực Telegram không hợp lệ.');
-  }
-  if (nowSec - authDate > config.maxAuthAgeSec) {
-    throw makeAppError_('AUTH_EXPIRED', 'Phiên Telegram đã hết hạn. Vui lòng đóng và mở lại Mini App.');
-  }
-
-  let user = null;
-  try {
-    user = params.user ? JSON.parse(params.user) : null;
-  } catch (e) {
-    user = null;
-  }
-  if (!user || user.id === undefined || user.id === null) {
-    throw makeAppError_('UNAUTHORIZED', 'Không tìm thấy thông tin người dùng Telegram.');
-  }
-
-  const userIdStr = String(user.id);
-  if (config.allowedIds.indexOf(userIdStr) === -1) {
-    throw makeAppError_('FORBIDDEN_USER', 'Tài khoản Telegram này không có quyền truy cập dữ liệu.');
-  }
-
-  return { ok: true, user: user };
+  return { ok: true };
 }
 
 // ============================================================
