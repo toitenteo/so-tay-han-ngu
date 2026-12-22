@@ -1,4 +1,4 @@
-const CACHE_NAME = 'so-tay-han-ngu-v4';
+const CACHE_NAME = 'so-tay-han-ngu-v5';
 const PRECACHE_URLS = [
   './',
   './index.html',

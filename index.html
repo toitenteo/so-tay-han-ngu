@@ -315,6 +315,7 @@
           <button type="button" data-filter="new" class="nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] transition">Mới học</button>
           <button type="button" data-filter="learning" class="nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] transition">Đang nhớ</button>
           <button type="button" data-filter="mastered" class="nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] transition">Đã thuộc</button>
+          <button type="button" id="btn-filter-duplicate" data-filter="duplicate" class="hidden nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF7E6] text-[#B45309] border border-[#F6DFB0] hover:bg-[#FDECC8] transition">Trùng lặp (0)</button>
         </div>
       </div>
 
@@ -650,6 +651,7 @@
               <label for="word-hanzi" class="block text-xs font-semibold text-[#1F2328] mb-1.5">Chữ Hán *</label>
               <!-- [CẬP NHẬT] Tách ô nhập Chữ Hán full chiều rộng và đưa 2 nút Tự điền (0đ) + ✨ AI xuống 2 cột đều nhau để không bị tràn ngang -->
               <input id="word-hanzi" type="text" required placeholder="Ví dụ: 好, 休息, 咖啡..." class="w-full rounded-xl border border-[#DDD6CB] bg-[#FAF8F5] px-3.5 py-2.5 text-xl hanzi-font focus:outline-none focus:ring-2 focus:ring-[#C83E2B]/30 focus:border-[#C83E2B]" />
+              <div id="word-duplicate-alert" class="hidden mt-2 rounded-xl border border-[#F6DFB0] bg-[#FFF7E6] p-3 text-xs text-[#92400E]"></div>
               <div class="grid grid-cols-2 gap-2 mt-2">
                 <button type="button" id="btn-auto-fill-free" title="Tự động điền Pinyin, bộ thủ và nghĩa (0 đồng)" class="w-full py-2.5 px-3 rounded-xl bg-[#FAF8F5] hover:bg-[#EFEAE2] border border-[#DDD6CB] text-xs sm:text-sm font-semibold text-[#1F2328] transition">
                   Tự điền (0đ)
@@ -1824,9 +1826,58 @@
         return syncDeltaWithSheet(opts);
       }
 
+      // Chỉ mục tra nhanh O(1) theo chữ Hán trong RAM (không gọi mạng)
+      let hanziIndex = new Map();
+
+      function normalizeHanziKey(str) {
+        return String(str || '').trim().replace(/\s+/g, '');
+      }
+
+      function rebuildHanziIndex() {
+        hanziIndex = new Map();
+        const words = Array.isArray(appData.words) ? appData.words : [];
+        for (let i = 0; i < words.length; i++) {
+          const w = words[i];
+          const key = normalizeHanziKey(w && w.hanzi);
+          if (!key) continue;
+          let bucket = hanziIndex.get(key);
+          if (!bucket) {
+            bucket = [];
+            hanziIndex.set(key, bucket);
+          }
+          bucket.push(w);
+        }
+      }
+
+      function findDuplicateWord(hanzi, excludeId) {
+        const key = normalizeHanziKey(hanzi);
+        if (!key) return null;
+        const bucket = hanziIndex.get(key);
+        if (!bucket || bucket.length === 0) return null;
+        for (let i = 0; i < bucket.length; i++) {
+          if (bucket[i].id !== excludeId) return bucket[i];
+        }
+        return null;
+      }
+
+      function getDuplicateHanziInfo() {
+        const keys = new Set();
+        let totalWords = 0;
+        hanziIndex.forEach((bucket, key) => {
+          if (bucket.length > 1) {
+            keys.add(key);
+            totalWords += bucket.length;
+          }
+        });
+        return { keys, totalWords };
+      }
+
+      rebuildHanziIndex();
+
       function saveAppData(options) {
         const opts = options || {};
-        // Luôn ghi ngay vào localStorage (0ms Local-first)
+        // Luôn cập nhật chỉ mục tra trùng O(1) và ghi ngay vào localStorage (0ms Local-first)
+        rebuildHanziIndex();
         Storage.set(STORAGE_KEY, appData);
 
         if (opts.skipSync) return;
@@ -2242,23 +2293,123 @@
         return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FDF1EF] text-[#C83E2B] border border-[#F5D6D1]">Mới học</span>';
       }
 
+      function openEditWordModal(w) {
+        if (!w) return;
+        document.getElementById('modal-word-title').textContent = 'Chỉnh sửa từ vựng';
+        document.getElementById('word-edit-id').value = w.id;
+        // [MỚI] Ẩn bộ đếm thêm liên tục và đổi nhãn nút sang "Lưu thay đổi" khi sửa từ cũ
+        const badge = document.getElementById('word-session-badge');
+        if (badge) badge.classList.add('hidden');
+        const submitBtn = document.getElementById('btn-word-submit');
+        if (submitBtn) submitBtn.textContent = 'Lưu thay đổi';
+        document.getElementById('word-hanzi').value = w.hanzi || '';
+        document.getElementById('word-pinyin').value = w.pinyin || '';
+        document.getElementById('word-meaning').value = w.meaning || '';
+        document.getElementById('word-mnemonic').value = w.mnemonic || '';
+        document.getElementById('word-example').value = w.example || '';
+        document.getElementById('word-level').value = w.level || 'new';
+        document.getElementById('word-autofill-status').textContent = 'Đang chỉnh sửa từ sẵn có. Bạn có thể bổ sung thêm nghĩa, chiết tự hoặc ví dụ.';
+        checkWordDuplicateUI();
+        openModal('modal-word');
+        const scrollBox = document.getElementById('modal-word-scroll');
+        if (scrollBox) scrollBox.scrollTop = 0;
+      }
+
+      function checkWordDuplicateUI() {
+        const hanziInput = document.getElementById('word-hanzi');
+        const alertEl = document.getElementById('word-duplicate-alert');
+        const submitBtn = document.getElementById('btn-word-submit');
+        const editId = document.getElementById('word-edit-id')?.value || '';
+        if (!hanziInput || !alertEl || !submitBtn) return;
+
+        const dup = findDuplicateWord(hanziInput.value, editId);
+        if (dup) {
+          alertEl.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 space-y-1">
+                <div class="font-bold text-[#92400E]">⚠️ Từ này đã có trong Sổ học (không lưu trùng)</div>
+                <div class="flex items-baseline gap-1.5 flex-wrap">
+                  <span class="text-base font-bold hanzi-font text-[#1F2328]">${escapeHtml(dup.hanzi)}</span>
+                  ${dup.pinyin ? `<span class="text-xs font-semibold text-[#C83E2B]">${escapeHtml(dup.pinyin)}</span>` : ''}
+                  ${getLevelBadge(dup.level)}
+                </div>
+                <div class="text-xs text-[#1F2328]"><strong>Nghĩa hiện tại:</strong> ${escapeHtml(dup.meaning || '—')}</div>
+                <div class="text-[11px] text-[#78350F]">Nếu từ có nghĩa khác hoặc muốn bổ sung ví dụ/chiết tự, hãy mở sửa từ cũ.</div>
+              </div>
+              <button type="button" data-dup-edit-id="${escapeHtml(dup.id)}" class="shrink-0 px-3 py-1.5 rounded-lg bg-[#1F2328] hover:bg-[#343A40] text-white text-xs font-semibold transition">
+                Mở sửa từ cũ
+              </button>
+            </div>
+          `;
+          alertEl.classList.remove('hidden');
+          hanziInput.classList.add('border-[#D97706]', 'bg-[#FFFBF0]');
+          submitBtn.disabled = true;
+          submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
+          submitBtn.textContent = 'Từ đã có — không thể lưu trùng';
+        } else {
+          alertEl.classList.add('hidden');
+          alertEl.innerHTML = '';
+          hanziInput.classList.remove('border-[#D97706]', 'bg-[#FFFBF0]');
+          submitBtn.disabled = false;
+          submitBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+          submitBtn.textContent = editId ? 'Lưu thay đổi' : 'Lưu & thêm tiếp';
+        }
+      }
+
       function renderNotebookTab() {
         const dueCount = getDueWords().length;
         document.getElementById('srs-due-badge').textContent = dueCount;
 
+        // Kiểm tra từ trùng trong RAM (ẩn chip nếu không có từ trùng nào)
+        const dupInfo = getDuplicateHanziInfo();
+        const dupBtn = document.getElementById('btn-filter-duplicate');
+        if (dupBtn) {
+          if (dupInfo.totalWords > 0) {
+            dupBtn.textContent = `Trùng lặp (${dupInfo.totalWords})`;
+            dupBtn.classList.remove('hidden');
+          } else {
+            dupBtn.classList.add('hidden');
+            if (notebookFilter === 'duplicate') {
+              notebookFilter = 'all';
+            }
+          }
+        }
+
         // Update filter pill styles
         document.querySelectorAll('.nb-filter-btn').forEach(btn => {
-          const active = btn.getAttribute('data-filter') === notebookFilter;
-          btn.className = active
-            ? 'nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#1F2328] text-white transition'
-            : 'nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] hover:bg-[#EFEAE2] transition';
+          const f = btn.getAttribute('data-filter');
+          const active = f === notebookFilter;
+          if (f === 'duplicate') {
+            const hiddenCls = dupInfo.totalWords > 0 ? '' : ' hidden';
+            btn.className = active
+              ? `nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#B45309] text-white transition${hiddenCls}`
+              : `nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF7E6] text-[#B45309] border border-[#F6DFB0] hover:bg-[#FDECC8] transition${hiddenCls}`;
+          } else {
+            btn.className = active
+              ? 'nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#1F2328] text-white transition'
+              : 'nb-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF8F5] text-[#646B73] border border-[#E8E2D9] hover:bg-[#EFEAE2] transition';
+          }
         });
 
-        // [CẬP NHẬT] Lọc từ trong Sổ học hỗ trợ gõ Pinyin không dấu thanh điệu (gõ liền "nihao" hay gõ cách "ni hao" đều ra)
-        const filtered = appData.words.filter(w => {
-          if (notebookFilter !== 'all' && w.level !== notebookFilter) return false;
+        // [CẬP NHẬT] Lọc từ trong Sổ học hỗ trợ gõ Pinyin không dấu thanh điệu và lọc Trùng lặp
+        let filtered = appData.words.filter(w => {
+          if (notebookFilter === 'duplicate') {
+            if (!dupInfo.keys.has(normalizeHanziKey(w.hanzi))) return false;
+          } else if (notebookFilter !== 'all' && w.level !== notebookFilter) {
+            return false;
+          }
           return matchesVocabSearch(w, notebookSearch);
         });
+
+        // Khi xem mục Trùng lặp, gom các từ giống chữ Hán đứng cạnh nhau để dễ so sánh và xóa
+        if (notebookFilter === 'duplicate') {
+          filtered = [...filtered].sort((a, b) => {
+            const ka = normalizeHanziKey(a.hanzi);
+            const kb = normalizeHanziKey(b.hanzi);
+            if (ka !== kb) return ka.localeCompare(kb);
+            return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+          });
+        }
 
         const listEl = document.getElementById('notebook-list');
         if (filtered.length === 0) {
@@ -2271,14 +2422,17 @@
           return;
         }
 
-        listEl.innerHTML = filtered.map(w => `
-          <article class="bg-white rounded-2xl border border-[#E8E2D9] p-4 shadow-sm flex flex-col justify-between gap-3">
+        listEl.innerHTML = filtered.map(w => {
+          const isDup = dupInfo.keys.has(normalizeHanziKey(w.hanzi));
+          return `
+          <article class="bg-white rounded-2xl border ${isDup && notebookFilter === 'duplicate' ? 'border-[#F6DFB0] bg-[#FFFDF8]' : 'border-[#E8E2D9]'} p-4 shadow-sm flex flex-col justify-between gap-3">
             <div class="space-y-2">
               <div class="flex items-start justify-between gap-2">
                 <div>
                   <div class="flex items-baseline gap-2 flex-wrap">
                     <span class="text-2xl font-bold hanzi-font text-[#1F2328]">${escapeHtml(w.hanzi)}</span>
                     <span class="text-sm font-semibold text-[#C83E2B]">${escapeHtml(w.pinyin)}</span>
+                    ${isDup ? '<span class="px-1.5 py-0.5 rounded-full bg-[#FFF7E6] border border-[#F6DFB0] text-[#B45309] text-[10px] font-bold">Trùng</span>' : ''}
                   </div>
                   <div class="text-sm font-semibold text-[#1F2328] mt-0.5">${escapeHtml(w.meaning)}</div>
                 </div>
@@ -2307,7 +2461,8 @@
               </div>
             </div>
           </article>
-        `).join('');
+        `;
+        }).join('');
       }
 
       // ============================================================
@@ -3103,6 +3258,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
           const submitBtn = document.getElementById('btn-word-submit');
           if (submitBtn) submitBtn.textContent = 'Lưu & thêm tiếp';
           document.getElementById('word-autofill-status').textContent = 'Gõ chữ Hán rồi nhấn "Tự điền (0đ)" hoặc "✨ Gọi AI" để tự tạo Pinyin, chiết tự & nghĩa.';
+          checkWordDuplicateUI();
           openModal('modal-word');
           const scrollBox = document.getElementById('modal-word-scroll');
           if (scrollBox) scrollBox.scrollTop = 0;
@@ -3122,6 +3278,10 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
         });
 
         // Add/Edit Word Form
+        const wordHanziInput = document.getElementById('word-hanzi');
+        wordHanziInput.addEventListener('input', checkWordDuplicateUI);
+        wordHanziInput.addEventListener('compositionend', checkWordDuplicateUI);
+
         document.getElementById('btn-auto-fill-free').addEventListener('click', autoFillFree);
         document.getElementById('btn-auto-fill-ai').addEventListener('click', autoFillWithAI);
 
@@ -3137,6 +3297,14 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
 
           if (!hanzi || !meaning) {
             showToast('Vui lòng nhập đầy đủ Chữ Hán và Nghĩa tiếng Việt.', 'error');
+            return;
+          }
+
+          // Chặn tuyệt đối lưu trùng chữ Hán (O(1) trên RAM, không gọi mạng)
+          const dupWord = findDuplicateWord(hanzi, editId);
+          if (dupWord) {
+            checkWordDuplicateUI();
+            showToast(`Từ "${dupWord.hanzi}" đã có trong Sổ học. Hãy bấm "Mở sửa từ cũ" nếu muốn bổ sung nghĩa!`, 'error');
             return;
           }
 
@@ -3182,6 +3350,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             }
             document.getElementById('word-form').reset();
             document.getElementById('word-edit-id').value = '';
+            checkWordDuplicateUI();
             document.getElementById('word-autofill-status').textContent = `Đã lưu "${hanzi}"! Mời bạn nhập tiếp từ mới hoặc bấm "Quay lại" khi xong.`;
             const scrollBox = document.getElementById('modal-word-scroll');
             if (scrollBox) scrollBox.scrollTop = 0;
@@ -3456,25 +3625,17 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             return;
           }
 
+          const dupEditBtn = e.target.closest('[data-dup-edit-id]');
+          if (dupEditBtn) {
+            const w = appData.words.find(item => item.id === dupEditBtn.getAttribute('data-dup-edit-id'));
+            if (w) openEditWordModal(w);
+            return;
+          }
+
           const editBtn = e.target.closest('[data-edit-id]');
           if (editBtn) {
             const w = appData.words.find(item => item.id === editBtn.getAttribute('data-edit-id'));
-            if (w) {
-              document.getElementById('modal-word-title').textContent = 'Chỉnh sửa từ vựng';
-              document.getElementById('word-edit-id').value = w.id;
-              // [MỚI] Ẩn bộ đếm thêm liên tục và đổi nhãn nút sang "Lưu thay đổi" khi sửa từ cũ
-              const badge = document.getElementById('word-session-badge');
-              if (badge) badge.classList.add('hidden');
-              const submitBtn = document.getElementById('btn-word-submit');
-              if (submitBtn) submitBtn.textContent = 'Lưu thay đổi';
-              document.getElementById('word-hanzi').value = w.hanzi;
-              document.getElementById('word-pinyin').value = w.pinyin || '';
-              document.getElementById('word-meaning').value = w.meaning || '';
-              document.getElementById('word-mnemonic').value = w.mnemonic || '';
-              document.getElementById('word-example').value = w.example || '';
-              document.getElementById('word-level').value = w.level || 'new';
-              openModal('modal-word');
-            }
+            if (w) openEditWordModal(w);
             return;
           }
 
