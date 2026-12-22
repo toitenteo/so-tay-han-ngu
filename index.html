@@ -1301,11 +1301,65 @@
         return GAS_URL_RE.test(String(url || '').trim());
       }
 
+      function createEmptyDirtyQueue() {
+        return {
+          wordsUpsert: {},
+          wordsDelete: {},
+          journalsUpsert: {},
+          journalsDelete: {},
+          writeSrsUpsert: {},
+          checkinsAdd: {}
+        };
+      }
+
+      function hasDirtyDelta(q) {
+        if (!q) return false;
+        return Boolean(
+          Object.keys(q.wordsUpsert || {}).length ||
+          Object.keys(q.wordsDelete || {}).length ||
+          Object.keys(q.journalsUpsert || {}).length ||
+          Object.keys(q.journalsDelete || {}).length ||
+          Object.keys(q.writeSrsUpsert || {}).length ||
+          Object.keys(q.checkinsAdd || {}).length
+        );
+      }
+
+      function normalizeDirtyQueue(raw) {
+        const out = createEmptyDirtyQueue();
+        if (!raw || typeof raw !== 'object') return out;
+        Object.keys(out).forEach((k) => {
+          if (raw[k] && typeof raw[k] === 'object') {
+            Object.keys(raw[k]).forEach((id) => {
+              const v = raw[k][id];
+              if (v) out[k][id] = typeof v === 'number' && isFinite(v) && v > 0 ? v : 1;
+            });
+          }
+        });
+        return out;
+      }
+
+      function maxDirtyQueueSeq(q) {
+        let maxSeq = 0;
+        Object.keys(q || {}).forEach((bucket) => {
+          Object.values(q[bucket] || {}).forEach((v) => {
+            const n = Number(v) || 0;
+            if (n > maxSeq) maxSeq = n;
+          });
+        });
+        return maxSeq;
+      }
+
+      syncState.dirtyQueue = normalizeDirtyQueue(storedSyncMeta && storedSyncMeta.dirtyQueue);
+      syncState.localMutationSeq = Math.max(syncState.localMutationSeq, maxDirtyQueueSeq(syncState.dirtyQueue));
+      syncState.needsFullSync = Boolean(storedSyncMeta && storedSyncMeta.needsFullSync);
+
       function persistSyncMeta() {
         Storage.set(SYNC_META_STORAGE, {
           revision: syncState.revision,
           lastSyncedAt: syncState.lastSyncedAt,
-          dirty: syncState.dirty
+          dirty: syncState.dirty,
+          dirtyQueue: syncState.dirtyQueue,
+          needsFullSync: syncState.needsFullSync
         });
       }
 
@@ -1499,6 +1553,8 @@
             appData = normalizeAppData(res.data, Date.now());
             saveAppData({ skipSync: true });
             syncState.dirty = false;
+            syncState.dirtyQueue = createEmptyDirtyQueue();
+            syncState.needsFullSync = false;
             syncState.revision = Number(res.meta && res.meta.revision) || syncState.revision;
             syncState.lastSyncedAt = Number(res.meta && res.meta.lastSyncedAt) || Date.now();
             syncState.status = 'ok';
@@ -1523,7 +1579,7 @@
           updateSyncUI();
           if (syncState.queued && hasGasConfig()) {
             syncState.queued = false;
-            syncWithSheet({ silent: true });
+            flushPendingSync({ silent: true });
           }
         }
       }
@@ -1569,6 +1625,8 @@
               saveAppData({ skipSync: true });
             }
             syncState.dirty = false;
+            syncState.dirtyQueue = createEmptyDirtyQueue();
+            syncState.needsFullSync = false;
             syncState.status = 'ok';
             syncState.message = `Đã đồng bộ (${appData.words.length} từ)`;
             persistSyncMeta();
@@ -1592,9 +1650,178 @@
           updateSyncUI();
           if (syncState.queued && hasGasConfig()) {
             syncState.queued = false;
-            syncWithSheet({ silent: true });
+            flushPendingSync({ silent: true });
           }
         }
+      }
+
+      function markDeltaDirty(delta, seq) {
+        if (!delta || typeof delta !== 'object') {
+          syncState.needsFullSync = true;
+          return;
+        }
+        const stamp = Number(seq) || syncState.localMutationSeq || 1;
+        const q = syncState.dirtyQueue;
+        (delta.wordsUpsert || []).forEach((id) => {
+          if (!id) return;
+          q.wordsUpsert[id] = stamp;
+          delete q.wordsDelete[id];
+        });
+        (delta.wordsDelete || []).forEach((id) => {
+          if (!id) return;
+          q.wordsDelete[id] = stamp;
+          delete q.wordsUpsert[id];
+          delete q.writeSrsUpsert[id];
+        });
+        (delta.journalsUpsert || []).forEach((id) => {
+          if (!id) return;
+          q.journalsUpsert[id] = stamp;
+          delete q.journalsDelete[id];
+        });
+        (delta.journalsDelete || []).forEach((id) => {
+          if (!id) return;
+          q.journalsDelete[id] = stamp;
+          delete q.journalsUpsert[id];
+        });
+        (delta.writeSrsUpsert || []).forEach((wordId) => {
+          if (!wordId) return;
+          q.writeSrsUpsert[wordId] = stamp;
+        });
+        (delta.checkinsAdd || []).forEach((d) => {
+          if (!d) return;
+          q.checkinsAdd[d] = stamp;
+        });
+      }
+
+      function buildDeltaPayload(q) {
+        const wordById = {};
+        (appData.words || []).forEach((w) => { wordById[w.id] = w; });
+        const journalById = {};
+        (appData.journals || []).forEach((j) => { journalById[j.id] = j; });
+
+        const wordsUpsert = Object.keys(q.wordsUpsert || {})
+          .map((id) => wordById[id])
+          .filter(Boolean);
+        const wordsDelete = Object.keys(q.wordsDelete || {});
+        const journalsUpsert = Object.keys(q.journalsUpsert || {})
+          .map((id) => journalById[id])
+          .filter(Boolean);
+        const journalsDelete = Object.keys(q.journalsDelete || {});
+        const writeSrsUpsert = {};
+        Object.keys(q.writeSrsUpsert || {}).forEach((wordId) => {
+          if (appData.writeSrs && appData.writeSrs[wordId]) {
+            writeSrsUpsert[wordId] = appData.writeSrs[wordId];
+          }
+        });
+        const checkinsAdd = Object.keys(q.checkinsAdd || {}).sort();
+
+        return {
+          wordsUpsert,
+          wordsDelete,
+          journalsUpsert,
+          journalsDelete,
+          writeSrsUpsert,
+          checkinsAdd
+        };
+      }
+
+      function removeAppliedFromDirtyQueue(sentQ) {
+        const q = syncState.dirtyQueue;
+        Object.keys(sentQ).forEach((bucket) => {
+          if (!q[bucket]) return;
+          Object.keys(sentQ[bucket]).forEach((id) => {
+            const sentSeq = Number(sentQ[bucket][id]) || 0;
+            const curSeq = Number(q[bucket][id]) || 0;
+            // Chỉ xóa nếu bản ghi đó KHÔNG bị sửa lại sau thời điểm bắt đầu gửi request
+            if (curSeq <= sentSeq) {
+              delete q[bucket][id];
+            }
+          });
+        });
+      }
+
+      async function syncDeltaWithSheet(opts) {
+        if (!hasGasConfig()) return false;
+        const silent = Boolean(opts && opts.silent);
+        const keepalive = Boolean(opts && opts.keepalive);
+
+        if (syncState.debounceTimer) {
+          clearTimeout(syncState.debounceTimer);
+          syncState.debounceTimer = null;
+        }
+        if (syncState.inFlight) {
+          syncState.queued = true;
+          return false;
+        }
+
+        const sentQ = normalizeDirtyQueue(syncState.dirtyQueue);
+        if (!hasDirtyDelta(sentQ)) {
+          syncState.dirty = false;
+          persistSyncMeta();
+          return true;
+        }
+
+        const payload = buildDeltaPayload(sentQ);
+        const totalOps =
+          payload.wordsUpsert.length +
+          payload.wordsDelete.length +
+          payload.journalsUpsert.length +
+          payload.journalsDelete.length +
+          Object.keys(payload.writeSrsUpsert).length +
+          payload.checkinsAdd.length;
+
+        syncState.inFlight = true;
+        syncState.status = 'syncing';
+        syncState.message = `Đang cập nhật ${totalOps} thay đổi...`;
+        updateSyncUI();
+
+        const seqAtStart = syncState.localMutationSeq;
+        try {
+          const res = await gasRequest('delta', payload, { keepalive });
+          syncState.revision = Number(res.meta && res.meta.revision) || syncState.revision;
+          syncState.lastSyncedAt = Number(res.meta && res.meta.lastSyncedAt) || Date.now();
+
+          if (syncState.localMutationSeq === seqAtStart) {
+            syncState.dirtyQueue = createEmptyDirtyQueue();
+            syncState.dirty = false;
+            syncState.status = 'ok';
+            syncState.message = `Đã đồng bộ (${totalOps} thay đổi)`;
+          } else {
+            removeAppliedFromDirtyQueue(sentQ);
+            syncState.dirty = syncState.needsFullSync || hasDirtyDelta(syncState.dirtyQueue);
+            syncState.queued = syncState.dirty;
+            syncState.status = syncState.dirty ? 'pending' : 'ok';
+            syncState.message = syncState.dirty ? 'Có thay đổi mới, đang đẩy tiếp...' : `Đã đồng bộ (${totalOps} thay đổi)`;
+          }
+          persistSyncMeta();
+          if (!silent) {
+            showToast(`Đã đồng bộ ${totalOps} thay đổi lên Sheet!`, 'success');
+          }
+          return true;
+        } catch (err) {
+          syncState.dirty = true;
+          syncState.status = 'error';
+          syncState.message = err.message;
+          persistSyncMeta();
+          if (!silent) {
+            showToast(`Lỗi đồng bộ: ${err.message}`, 'error');
+          }
+          return false;
+        } finally {
+          syncState.inFlight = false;
+          updateSyncUI();
+          if (syncState.queued && hasGasConfig()) {
+            syncState.queued = false;
+            flushPendingSync({ silent: true });
+          }
+        }
+      }
+
+      async function flushPendingSync(opts) {
+        if (syncState.needsFullSync || !hasDirtyDelta(syncState.dirtyQueue)) {
+          return syncWithSheet(opts);
+        }
+        return syncDeltaWithSheet(opts);
       }
 
       function saveAppData(options) {
@@ -1606,6 +1833,7 @@
 
         syncState.localMutationSeq++;
         syncState.dirty = true;
+        markDeltaDirty(opts.delta, syncState.localMutationSeq);
         persistSyncMeta();
 
         if (!hasGasConfig()) {
@@ -1616,12 +1844,14 @@
         }
 
         if (opts.immediateSync) {
+          syncState.needsFullSync = true;
+          persistSyncMeta();
           syncWithSheet({ silent: true });
           return;
         }
 
         syncState.status = 'pending';
-        syncState.message = 'Chờ tự động đẩy lên Google Sheet...';
+        syncState.message = 'Chờ tự động đẩy thay đổi...';
         updateSyncUI();
 
         if (syncState.debounceTimer) {
@@ -1629,7 +1859,7 @@
         }
         syncState.debounceTimer = setTimeout(() => {
           syncState.debounceTimer = null;
-          syncWithSheet({ silent: true });
+          flushPendingSync({ silent: true });
         }, SYNC_DEBOUNCE_MS);
       }
 
@@ -1863,7 +2093,7 @@
         const today = getTodayKey();
         if (!appData.checkins.includes(today)) {
           appData.checkins.push(today);
-          saveAppData();
+          saveAppData({ delta: { checkinsAdd: [today] } });
           if (!silent) showToast('Đã điểm danh hôm nay! Giữ vững chuỗi học nhé.', 'success');
         } else if (!silent) {
           showToast('Hôm nay bạn đã điểm danh rồi!', 'info');
@@ -2378,7 +2608,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             target.nextReview = getStartOfDayTimestamp(todayStart, nextDays);
           }
           target.updatedAt = Date.now();
-          saveAppData();
+          saveAppData({ delta: { wordsUpsert: [target.id] } });
         }
         srsIndex++;
         renderSrsCard();
@@ -2841,15 +3071,16 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             return;
           }
           const now = Date.now();
+          const journalId = 'j_' + now;
           appData.journals.unshift({
-            id: 'j_' + now,
+            id: journalId,
             hanzi,
             pinyin: generatePinyinLocal(hanzi),
             note,
             date: getTodayKey(),
             updatedAt: now
           });
-          saveAppData();
+          saveAppData({ delta: { journalsUpsert: [journalId] } });
           journalInput.value = '';
           document.getElementById('journal-note-input').value = '';
           journalPreview.classList.add('hidden');
@@ -2910,6 +3141,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
           }
 
           const now = Date.now();
+          let changedWordId = editId;
           if (editId) {
             const idx = appData.words.findIndex(w => w.id === editId);
             if (idx !== -1) {
@@ -2917,8 +3149,9 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
               showToast('Đã cập nhật từ vựng!', 'success');
             }
           } else {
+            changedWordId = 'w_' + now;
             appData.words.unshift({
-              id: 'w_' + now,
+              id: changedWordId,
               hanzi,
               pinyin,
               meaning,
@@ -2932,7 +3165,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             });
             showToast(`Đã thêm "${hanzi}" vào Sổ học!`, 'success');
           }
-          saveAppData();
+          saveAppData(changedWordId ? { delta: { wordsUpsert: [changedWordId] } } : undefined);
           renderNotebookTab();
           renderTodayTab();
 
@@ -3252,7 +3485,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
               const order = ['new', 'learning', 'mastered'];
               w.level = order[(order.indexOf(w.level) + 1) % order.length];
               w.updatedAt = Date.now();
-              saveAppData();
+              saveAppData({ delta: { wordsUpsert: [w.id] } });
               renderNotebookTab();
               renderTodayTab();
             }
@@ -3272,7 +3505,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
               if (appData.writeSrs && appData.writeSrs[id]) {
                 delete appData.writeSrs[id];
               }
-              saveAppData();
+              saveAppData({ delta: { wordsDelete: [id] } });
               renderNotebookTab();
               renderTodayTab();
               renderLibraryTab();
@@ -3288,7 +3521,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ (không thêm markdown \`\`\`json) g�
             appData.tombstones = cloneTombstones(appData.tombstones);
             appData.tombstones.journals[id] = Date.now();
             appData.journals = appData.journals.filter(item => item.id !== id);
-            saveAppData();
+            saveAppData({ delta: { journalsDelete: [id] } });
             renderTodayTab();
             renderSettingsTab();
             showToast('Đã xóa câu nhật ký.', 'info');
@@ -4535,7 +4768,7 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
           }
 
           rec.updatedAt = Date.now();
-          saveAppData();
+          saveAppData({ delta: { writeSrsUpsert: [word.id] } });
           updateFreeWriteHeaderStats(personalHanziWords);
           wordIdx++;
           renderWordPractice();
@@ -5188,14 +5421,16 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
         // Đẩy nốt thay đổi chưa sync khi người dùng rời tab hoặc đóng app
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'hidden' && syncState.dirty && hasGasConfig()) {
-            syncWithSheet({ keepalive: true, silent: true });
+            flushPendingSync({ keepalive: true, silent: true });
           }
         });
 
         // Tự động kéo/đồng bộ dữ liệu từ Google Sheets nếu đã cấu hình URL + APP_TOKEN
         if (hasGasConfig()) {
           if (syncState.dirty) {
-            syncWithSheet({ silent: true });
+            flushPendingSync({ silent: true }).then((ok) => {
+              if (ok && !syncState.dirty) pullFromSheet({ silent: true });
+            });
           } else {
             pullFromSheet({ silent: true });
           }
