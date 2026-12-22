@@ -824,8 +824,59 @@ function buildIdRowMap_(sheet) {
   return map;
 }
 
-function formatWordRow_(w, now) {
+function buildIdRowsMultiMap_(sheet) {
+  const map = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return map;
+  const col = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (let i = 0; i < col.length; i++) {
+    const id = String(col[i][0] || '').trim();
+    if (!id) continue;
+    if (!map[id]) map[id] = [];
+    map[id].push(i + 2);
+  }
+  return map;
+}
+
+function normalizeDeltaWord_(w, now) {
+  if (!w || typeof w !== 'object') return null;
+  const id = String(w.id || '').trim();
+  const hanzi = String(w.hanzi || '').trim();
+  if (!id || !hanzi) return null;
   const createdAt = parseTimestamp_(w.createdAt, now);
+  return {
+    id: id,
+    hanzi: hanzi,
+    pinyin: String(w.pinyin || '').trim(),
+    meaning: String(w.meaning || '').trim(),
+    mnemonic: String(w.mnemonic || '').trim(),
+    example: String(w.example || '').trim(),
+    level: sanitizeLevel_(w.level),
+    interval: Math.max(0, Number(w.interval) || 0),
+    nextReview: parseTimestamp_(w.nextReview, now),
+    createdAt: createdAt,
+    updatedAt: parseTimestamp_(w.updatedAt, now)
+  };
+}
+
+function normalizeDeltaJournal_(j, now, tz) {
+  if (!j || typeof j !== 'object') return null;
+  const id = String(j.id || '').trim();
+  const hanzi = String(j.hanzi || '').trim();
+  if (!id || !hanzi) return null;
+  const rawDate = String(j.date || '').trim();
+  const dateStr = DATE_RE.test(rawDate) ? rawDate : Utilities.formatDate(new Date(now), tz, 'yyyy-MM-dd');
+  return {
+    id: id,
+    hanzi: hanzi,
+    pinyin: String(j.pinyin || '').trim(),
+    note: String(j.note || '').trim(),
+    date: dateStr,
+    updatedAt: parseTimestamp_(j.updatedAt, now)
+  };
+}
+
+function formatWordRow_(w, now) {
   return [
     safeSheetText_(w.id),
     safeSheetText_(w.hanzi),
@@ -833,11 +884,11 @@ function formatWordRow_(w, now) {
     safeSheetText_(w.meaning),
     safeSheetText_(w.mnemonic),
     safeSheetText_(w.example),
-    sanitizeLevel_(w.level),
-    Math.max(0, Number(w.interval) || 0),
-    Math.round(Number(w.nextReview) || now),
-    Math.round(createdAt),
-    Math.round(parseTimestamp_(w.updatedAt, now))
+    w.level,
+    w.interval,
+    Math.round(w.nextReview),
+    Math.round(w.createdAt),
+    Math.round(w.updatedAt || now)
   ];
 }
 
@@ -848,7 +899,7 @@ function formatJournalRow_(j, now) {
     safeSheetText_(j.pinyin),
     safeSheetText_(j.note),
     safeSheetText_(j.date),
-    Math.round(parseTimestamp_(j.updatedAt, now))
+    Math.round(j.updatedAt || now)
   ];
 }
 
@@ -865,14 +916,25 @@ function formatWriteSrsRow_(wordId, rec, now) {
 
 function upsertRowsById_(sheet, headersLen, items, getId, formatRow, now) {
   if (!items || items.length === 0) return { updated: 0, inserted: 0 };
-  const idMap = buildIdRowMap_(sheet);
-  const toAppend = [];
-  let updated = 0;
 
+  // Khử trùng lặp theo id trong chính batch (giữ bản cuối)
+  const dedupedOrder = [];
+  const dedupedMap = {};
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const id = getId(item);
     if (!id) continue;
+    if (!(id in dedupedMap)) dedupedOrder.push(id);
+    dedupedMap[id] = item;
+  }
+
+  const idMap = buildIdRowMap_(sheet);
+  const toAppend = [];
+  let updated = 0;
+
+  for (let i = 0; i < dedupedOrder.length; i++) {
+    const id = dedupedOrder[i];
+    const item = dedupedMap[id];
     const rowValues = formatRow(item, now);
     const existingRow = idMap[id];
     if (existingRow) {
@@ -892,15 +954,21 @@ function upsertRowsById_(sheet, headersLen, items, getId, formatRow, now) {
 
 function deleteRowsByIds_(sheet, ids) {
   if (!ids || ids.length === 0) return 0;
-  const idMap = buildIdRowMap_(sheet);
+  const multiMap = buildIdRowsMultiMap_(sheet);
   const rowsToDelete = [];
-  const seen = {};
+  const seenRow = {};
 
   for (let i = 0; i < ids.length; i++) {
     const id = String(ids[i] || '').trim();
-    if (!id || seen[id]) continue;
-    seen[id] = true;
-    if (idMap[id]) rowsToDelete.push(idMap[id]);
+    const matchedRows = id ? multiMap[id] : null;
+    if (!matchedRows) continue;
+    for (let j = 0; j < matchedRows.length; j++) {
+      const r = matchedRows[j];
+      if (!seenRow[r]) {
+        seenRow[r] = true;
+        rowsToDelete.push(r);
+      }
+    }
   }
 
   // Xóa từ dưới lên để không bị lệch chỉ số dòng
@@ -938,14 +1006,18 @@ function appendUniqueCheckins_(sheet, dates, tz) {
 
 function applyDeltaToSheet_(ss, payload, now) {
   const tz = ss.getSpreadsheetTimeZone() || 'Asia/Ho_Chi_Minh';
-  const wordsUpsert = Array.isArray(payload.wordsUpsert) ? payload.wordsUpsert : [];
+  const wordsUpsert = (Array.isArray(payload.wordsUpsert) ? payload.wordsUpsert : [])
+    .map(function (w) { return normalizeDeltaWord_(w, now); })
+    .filter(Boolean);
   const wordsDelete = Array.isArray(payload.wordsDelete) ? payload.wordsDelete : [];
-  const journalsUpsert = Array.isArray(payload.journalsUpsert) ? payload.journalsUpsert : [];
+  const journalsUpsert = (Array.isArray(payload.journalsUpsert) ? payload.journalsUpsert : [])
+    .map(function (j) { return normalizeDeltaJournal_(j, now, tz); })
+    .filter(Boolean);
   const journalsDelete = Array.isArray(payload.journalsDelete) ? payload.journalsDelete : [];
   const checkinsAdd = Array.isArray(payload.checkinsAdd) ? payload.checkinsAdd : [];
   const writeSrsMap = (payload.writeSrsUpsert && typeof payload.writeSrsUpsert === 'object') ? payload.writeSrsUpsert : {};
   const writeSrsItems = Object.keys(writeSrsMap).map(function (wordId) {
-    return { wordId: wordId, rec: writeSrsMap[wordId] };
+    return { wordId: String(wordId || '').trim(), rec: writeSrsMap[wordId] };
   });
 
   // 1. Đọc & cập nhật riêng _meta (revision, lastSyncedAt, tombstones, rowHashes)
@@ -969,15 +1041,13 @@ function applyDeltaToSheet_(ss, payload, now) {
     wordsSheet,
     SHEET_SCHEMA.words.length,
     wordsUpsert,
-    function (w) { return w && String(w.id || '').trim() && String(w.hanzi || '').trim() ? String(w.id).trim() : ''; },
+    function (w) { return w.id; },
     formatWordRow_,
     now
   );
   wordsUpsert.forEach(function (w) {
-    if (w && w.id) {
-      rowHashes.words[String(w.id).trim()] = wordContentHash_(w);
-      delete tombstones.words[String(w.id).trim()];
-    }
+    rowHashes.words[w.id] = wordContentHash_(w);
+    delete tombstones.words[w.id];
   });
   const wDel = deleteRowsByIds_(wordsSheet, wordsDelete);
   wordsDelete.forEach(function (id) {
@@ -993,15 +1063,13 @@ function applyDeltaToSheet_(ss, payload, now) {
     journalsSheet,
     SHEET_SCHEMA.journals.length,
     journalsUpsert,
-    function (j) { return j && String(j.id || '').trim() && String(j.hanzi || '').trim() ? String(j.id).trim() : ''; },
+    function (j) { return j.id; },
     formatJournalRow_,
     now
   );
   journalsUpsert.forEach(function (j) {
-    if (j && j.id) {
-      rowHashes.journals[String(j.id).trim()] = journalContentHash_(j);
-      delete tombstones.journals[String(j.id).trim()];
-    }
+    rowHashes.journals[j.id] = journalContentHash_(j);
+    delete tombstones.journals[j.id];
   });
   const jDel = deleteRowsByIds_(journalsSheet, journalsDelete);
   journalsDelete.forEach(function (id) {
@@ -1017,7 +1085,7 @@ function applyDeltaToSheet_(ss, payload, now) {
     writeSrsSheet,
     SHEET_SCHEMA.writeSrs.length,
     writeSrsItems,
-    function (item) { return item && item.wordId && item.rec ? String(item.wordId).trim() : ''; },
+    function (item) { return item && item.wordId && item.rec ? item.wordId : ''; },
     function (item, ts) { return formatWriteSrsRow_(item.wordId, item.rec, ts); },
     now
   );
@@ -1043,6 +1111,9 @@ function applyDeltaToSheet_(ss, payload, now) {
     ['rowHashes', JSON.stringify(rowHashes), now]
   ];
   metaSheet.getRange(2, 1, metaOut.length, 3).setValues(metaOut);
+  if (metaSheet.getLastRow() > metaOut.length + 1) {
+    metaSheet.getRange(metaOut.length + 2, 1, metaSheet.getLastRow() - metaOut.length - 1, 3).clearContent();
+  }
 
   return {
     applied: {

@@ -1328,12 +1328,29 @@
         const out = createEmptyDirtyQueue();
         if (!raw || typeof raw !== 'object') return out;
         Object.keys(out).forEach((k) => {
-          if (raw[k] && typeof raw[k] === 'object') out[k] = { ...raw[k] };
+          if (raw[k] && typeof raw[k] === 'object') {
+            Object.keys(raw[k]).forEach((id) => {
+              const v = raw[k][id];
+              if (v) out[k][id] = typeof v === 'number' && isFinite(v) && v > 0 ? v : 1;
+            });
+          }
         });
         return out;
       }
 
+      function maxDirtyQueueSeq(q) {
+        let maxSeq = 0;
+        Object.keys(q || {}).forEach((bucket) => {
+          Object.values(q[bucket] || {}).forEach((v) => {
+            const n = Number(v) || 0;
+            if (n > maxSeq) maxSeq = n;
+          });
+        });
+        return maxSeq;
+      }
+
       syncState.dirtyQueue = normalizeDirtyQueue(storedSyncMeta && storedSyncMeta.dirtyQueue);
+      syncState.localMutationSeq = Math.max(syncState.localMutationSeq, maxDirtyQueueSeq(syncState.dirtyQueue));
       syncState.needsFullSync = Boolean(storedSyncMeta && storedSyncMeta.needsFullSync);
 
       function persistSyncMeta() {
@@ -1536,6 +1553,8 @@
             appData = normalizeAppData(res.data, Date.now());
             saveAppData({ skipSync: true });
             syncState.dirty = false;
+            syncState.dirtyQueue = createEmptyDirtyQueue();
+            syncState.needsFullSync = false;
             syncState.revision = Number(res.meta && res.meta.revision) || syncState.revision;
             syncState.lastSyncedAt = Number(res.meta && res.meta.lastSyncedAt) || Date.now();
             syncState.status = 'ok';
@@ -1560,7 +1579,7 @@
           updateSyncUI();
           if (syncState.queued && hasGasConfig()) {
             syncState.queued = false;
-            syncWithSheet({ silent: true });
+            flushPendingSync({ silent: true });
           }
         }
       }
@@ -1636,40 +1655,41 @@
         }
       }
 
-      function markDeltaDirty(delta) {
+      function markDeltaDirty(delta, seq) {
         if (!delta || typeof delta !== 'object') {
           syncState.needsFullSync = true;
           return;
         }
+        const stamp = Number(seq) || syncState.localMutationSeq || 1;
         const q = syncState.dirtyQueue;
         (delta.wordsUpsert || []).forEach((id) => {
           if (!id) return;
-          q.wordsUpsert[id] = true;
+          q.wordsUpsert[id] = stamp;
           delete q.wordsDelete[id];
         });
         (delta.wordsDelete || []).forEach((id) => {
           if (!id) return;
-          q.wordsDelete[id] = true;
+          q.wordsDelete[id] = stamp;
           delete q.wordsUpsert[id];
           delete q.writeSrsUpsert[id];
         });
         (delta.journalsUpsert || []).forEach((id) => {
           if (!id) return;
-          q.journalsUpsert[id] = true;
+          q.journalsUpsert[id] = stamp;
           delete q.journalsDelete[id];
         });
         (delta.journalsDelete || []).forEach((id) => {
           if (!id) return;
-          q.journalsDelete[id] = true;
+          q.journalsDelete[id] = stamp;
           delete q.journalsUpsert[id];
         });
         (delta.writeSrsUpsert || []).forEach((wordId) => {
           if (!wordId) return;
-          q.writeSrsUpsert[wordId] = true;
+          q.writeSrsUpsert[wordId] = stamp;
         });
         (delta.checkinsAdd || []).forEach((d) => {
           if (!d) return;
-          q.checkinsAdd[d] = true;
+          q.checkinsAdd[d] = stamp;
         });
       }
 
@@ -1710,7 +1730,12 @@
         Object.keys(sentQ).forEach((bucket) => {
           if (!q[bucket]) return;
           Object.keys(sentQ[bucket]).forEach((id) => {
-            delete q[bucket][id];
+            const sentSeq = Number(sentQ[bucket][id]) || 0;
+            const curSeq = Number(q[bucket][id]) || 0;
+            // Chỉ xóa nếu bản ghi đó KHÔNG bị sửa lại sau thời điểm bắt đầu gửi request
+            if (curSeq <= sentSeq) {
+              delete q[bucket][id];
+            }
           });
         });
       }
@@ -1808,7 +1833,7 @@
 
         syncState.localMutationSeq++;
         syncState.dirty = true;
-        markDeltaDirty(opts.delta);
+        markDeltaDirty(opts.delta, syncState.localMutationSeq);
         persistSyncMeta();
 
         if (!hasGasConfig()) {
@@ -5403,7 +5428,9 @@ Sau đó tạo 2 câu hỏi đọc hiểu tiếng Việt kèm đáp án ngắn. 
         // Tự động kéo/đồng bộ dữ liệu từ Google Sheets nếu đã cấu hình URL + APP_TOKEN
         if (hasGasConfig()) {
           if (syncState.dirty) {
-            flushPendingSync({ silent: true });
+            flushPendingSync({ silent: true }).then((ok) => {
+              if (ok && !syncState.dirty) pullFromSheet({ silent: true });
+            });
           } else {
             pullFromSheet({ silent: true });
           }
