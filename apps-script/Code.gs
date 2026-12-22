@@ -136,6 +136,26 @@ function doPost(e) {
       });
     }
 
+    if (action === 'delta') {
+      lock = LockService.getScriptLock();
+      lockAcquired = lock.tryLock(LOCK_TIMEOUT_MS);
+      if (!lockAcquired) {
+        return errorResponse_('LOCK_TIMEOUT', 'Hệ thống đang bận đồng bộ, vui lòng thử lại sau vài giây.');
+      }
+
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      ensureSheetStructure_(ss);
+      const now = Date.now();
+      const result = applyDeltaToSheet_(ss, payload || {}, now);
+
+      return jsonResponse_({
+        ok: true,
+        applied: result.applied,
+        meta: result.meta,
+        aiProviders: aiProviders
+      });
+    }
+
     return errorResponse_('UNKNOWN_ACTION', 'Hành động không được hỗ trợ.');
   } catch (err) {
     const code = (err && err.appCode) ? String(err.appCode) : 'INTERNAL_ERROR';
@@ -782,6 +802,264 @@ function mergeStates_(serverData, clientData, serverMeta, now) {
       lastSyncedAt: serverMeta.lastSyncedAt || 0,
       tombstones: tombstones,
       rowHashes: serverMeta.rowHashes || emptyRowHashes_()
+    }
+  };
+}
+
+// ============================================================
+// 4.5. SMART DELTA SYNC (CHỈ CẬP NHẬT / THÊM / XÓA ĐÚNG DÒNG)
+// ============================================================
+
+function buildIdRowMap_(sheet) {
+  const map = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return map;
+  const col = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (let i = 0; i < col.length; i++) {
+    const id = String(col[i][0] || '').trim();
+    if (id) {
+      map[id] = i + 2; // 1-indexed sheet row
+    }
+  }
+  return map;
+}
+
+function formatWordRow_(w, now) {
+  const createdAt = parseTimestamp_(w.createdAt, now);
+  return [
+    safeSheetText_(w.id),
+    safeSheetText_(w.hanzi),
+    safeSheetText_(w.pinyin),
+    safeSheetText_(w.meaning),
+    safeSheetText_(w.mnemonic),
+    safeSheetText_(w.example),
+    sanitizeLevel_(w.level),
+    Math.max(0, Number(w.interval) || 0),
+    Math.round(Number(w.nextReview) || now),
+    Math.round(createdAt),
+    Math.round(parseTimestamp_(w.updatedAt, now))
+  ];
+}
+
+function formatJournalRow_(j, now) {
+  return [
+    safeSheetText_(j.id),
+    safeSheetText_(j.hanzi),
+    safeSheetText_(j.pinyin),
+    safeSheetText_(j.note),
+    safeSheetText_(j.date),
+    Math.round(parseTimestamp_(j.updatedAt, now))
+  ];
+}
+
+function formatWriteSrsRow_(wordId, rec, now) {
+  return [
+    safeSheetText_(wordId),
+    sanitizeLevel_(rec.level),
+    Math.max(0, Number(rec.interval) || 0),
+    Math.round(parseTimestamp_(rec.nextReview, 0)),
+    Math.max(0, Math.round(Number(rec.mistakes) || 0)),
+    Math.round(parseTimestamp_(rec.updatedAt, now))
+  ];
+}
+
+function upsertRowsById_(sheet, headersLen, items, getId, formatRow, now) {
+  if (!items || items.length === 0) return { updated: 0, inserted: 0 };
+  const idMap = buildIdRowMap_(sheet);
+  const toAppend = [];
+  let updated = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const id = getId(item);
+    if (!id) continue;
+    const rowValues = formatRow(item, now);
+    const existingRow = idMap[id];
+    if (existingRow) {
+      sheet.getRange(existingRow, 1, 1, headersLen).setValues([rowValues]);
+      updated++;
+    } else {
+      toAppend.push(rowValues);
+    }
+  }
+
+  if (toAppend.length > 0) {
+    const startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, toAppend.length, headersLen).setValues(toAppend);
+  }
+  return { updated: updated, inserted: toAppend.length };
+}
+
+function deleteRowsByIds_(sheet, ids) {
+  if (!ids || ids.length === 0) return 0;
+  const idMap = buildIdRowMap_(sheet);
+  const rowsToDelete = [];
+  const seen = {};
+
+  for (let i = 0; i < ids.length; i++) {
+    const id = String(ids[i] || '').trim();
+    if (!id || seen[id]) continue;
+    seen[id] = true;
+    if (idMap[id]) rowsToDelete.push(idMap[id]);
+  }
+
+  // Xóa từ dưới lên để không bị lệch chỉ số dòng
+  rowsToDelete.sort(function (a, b) { return b - a; });
+  for (let i = 0; i < rowsToDelete.length; i++) {
+    sheet.deleteRow(rowsToDelete[i]);
+  }
+  return rowsToDelete.length;
+}
+
+function appendUniqueCheckins_(sheet, dates, tz) {
+  if (!dates || dates.length === 0) return 0;
+  const existing = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    const vals = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < vals.length; i++) {
+      const d = formatDateCell_(vals[i][0], tz);
+      if (d) existing[d] = true;
+    }
+  }
+  const toAppend = [];
+  for (let i = 0; i < dates.length; i++) {
+    const d = String(dates[i] || '').trim();
+    if (DATE_RE.test(d) && !existing[d]) {
+      existing[d] = true;
+      toAppend.push([safeSheetText_(d)]);
+    }
+  }
+  if (toAppend.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, 1).setValues(toAppend);
+  }
+  return toAppend.length;
+}
+
+function applyDeltaToSheet_(ss, payload, now) {
+  const tz = ss.getSpreadsheetTimeZone() || 'Asia/Ho_Chi_Minh';
+  const wordsUpsert = Array.isArray(payload.wordsUpsert) ? payload.wordsUpsert : [];
+  const wordsDelete = Array.isArray(payload.wordsDelete) ? payload.wordsDelete : [];
+  const journalsUpsert = Array.isArray(payload.journalsUpsert) ? payload.journalsUpsert : [];
+  const journalsDelete = Array.isArray(payload.journalsDelete) ? payload.journalsDelete : [];
+  const checkinsAdd = Array.isArray(payload.checkinsAdd) ? payload.checkinsAdd : [];
+  const writeSrsMap = (payload.writeSrsUpsert && typeof payload.writeSrsUpsert === 'object') ? payload.writeSrsUpsert : {};
+  const writeSrsItems = Object.keys(writeSrsMap).map(function (wordId) {
+    return { wordId: wordId, rec: writeSrsMap[wordId] };
+  });
+
+  // 1. Đọc & cập nhật riêng _meta (revision, lastSyncedAt, tombstones, rowHashes)
+  const metaSheet = ss.getSheetByName('_meta');
+  const metaRows = readTableRows_(ss, '_meta');
+  const metaMap = {};
+  for (let i = 0; i < metaRows.length; i++) {
+    const key = String(metaRows[i].key || '').trim();
+    if (key) metaMap[key] = metaRows[i].value;
+  }
+  const tombstones = safeJsonParse_(String(metaMap.tombstones || ''), emptyTombstones_());
+  if (!tombstones.words || typeof tombstones.words !== 'object') tombstones.words = {};
+  if (!tombstones.journals || typeof tombstones.journals !== 'object') tombstones.journals = {};
+  const rowHashes = safeJsonParse_(String(metaMap.rowHashes || ''), emptyRowHashes_());
+  if (!rowHashes.words || typeof rowHashes.words !== 'object') rowHashes.words = {};
+  if (!rowHashes.journals || typeof rowHashes.journals !== 'object') rowHashes.journals = {};
+
+  // 2. Áp dụng thao tác đúng dòng cho từng tab
+  const wordsSheet = ss.getSheetByName('words');
+  const wRes = upsertRowsById_(
+    wordsSheet,
+    SHEET_SCHEMA.words.length,
+    wordsUpsert,
+    function (w) { return w && String(w.id || '').trim() && String(w.hanzi || '').trim() ? String(w.id).trim() : ''; },
+    formatWordRow_,
+    now
+  );
+  wordsUpsert.forEach(function (w) {
+    if (w && w.id) {
+      rowHashes.words[String(w.id).trim()] = wordContentHash_(w);
+      delete tombstones.words[String(w.id).trim()];
+    }
+  });
+  const wDel = deleteRowsByIds_(wordsSheet, wordsDelete);
+  wordsDelete.forEach(function (id) {
+    const cleanId = String(id || '').trim();
+    if (cleanId) {
+      tombstones.words[cleanId] = now;
+      delete rowHashes.words[cleanId];
+    }
+  });
+
+  const journalsSheet = ss.getSheetByName('journals');
+  const jRes = upsertRowsById_(
+    journalsSheet,
+    SHEET_SCHEMA.journals.length,
+    journalsUpsert,
+    function (j) { return j && String(j.id || '').trim() && String(j.hanzi || '').trim() ? String(j.id).trim() : ''; },
+    formatJournalRow_,
+    now
+  );
+  journalsUpsert.forEach(function (j) {
+    if (j && j.id) {
+      rowHashes.journals[String(j.id).trim()] = journalContentHash_(j);
+      delete tombstones.journals[String(j.id).trim()];
+    }
+  });
+  const jDel = deleteRowsByIds_(journalsSheet, journalsDelete);
+  journalsDelete.forEach(function (id) {
+    const cleanId = String(id || '').trim();
+    if (cleanId) {
+      tombstones.journals[cleanId] = now;
+      delete rowHashes.journals[cleanId];
+    }
+  });
+
+  const writeSrsSheet = ss.getSheetByName('writeSrs');
+  const wsRes = upsertRowsById_(
+    writeSrsSheet,
+    SHEET_SCHEMA.writeSrs.length,
+    writeSrsItems,
+    function (item) { return item && item.wordId && item.rec ? String(item.wordId).trim() : ''; },
+    function (item, ts) { return formatWriteSrsRow_(item.wordId, item.rec, ts); },
+    now
+  );
+  const wsDel = deleteRowsByIds_(writeSrsSheet, wordsDelete);
+
+  const checkinsSheet = ss.getSheetByName('checkins');
+  const cAdd = appendUniqueCheckins_(checkinsSheet, checkinsAdd, tz);
+
+  // 3. Dọn tombstones quá 90 ngày và ghi _meta (chỉ 4 dòng)
+  const cutoff = now - TOMBSTONE_TTL_MS;
+  Object.keys(tombstones.words).forEach(function (id) {
+    if ((Number(tombstones.words[id]) || 0) <= cutoff) delete tombstones.words[id];
+  });
+  Object.keys(tombstones.journals).forEach(function (id) {
+    if ((Number(tombstones.journals[id]) || 0) <= cutoff) delete tombstones.journals[id];
+  });
+
+  const nextRevision = Math.max(0, Number(metaMap.revision) || 0) + 1;
+  const metaOut = [
+    ['revision', nextRevision, now],
+    ['lastSyncedAt', now, now],
+    ['tombstones', JSON.stringify(tombstones), now],
+    ['rowHashes', JSON.stringify(rowHashes), now]
+  ];
+  metaSheet.getRange(2, 1, metaOut.length, 3).setValues(metaOut);
+
+  return {
+    applied: {
+      wordsUpdated: wRes.updated,
+      wordsInserted: wRes.inserted,
+      wordsDeleted: wDel,
+      journalsUpdated: jRes.updated,
+      journalsInserted: jRes.inserted,
+      journalsDeleted: jDel,
+      writeSrsUpdated: wsRes.updated,
+      writeSrsInserted: wsRes.inserted,
+      writeSrsDeleted: wsDel,
+      checkinsAdded: cAdd
+    },
+    meta: {
+      revision: nextRevision,
+      lastSyncedAt: now
     }
   };
 }
